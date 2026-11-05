@@ -73,17 +73,6 @@ final class MenuBarPanel: NSPanel {
     }
 }
 
-/// The hosting view, telling the controller when the content's ideal size changes (a page
-/// switch, a transcript growing) so the window can follow.
-final class PanelHostingView<Content: View>: NSHostingView<Content> {
-    var onContentSizeChange: (() -> Void)?
-
-    override func invalidateIntrinsicContentSize() {
-        super.invalidateIntrinsicContentSize()
-        onContentSizeChange?()
-    }
-}
-
 /// The panel's shape as the content sees it: what the edge blur needs to clip itself to the
 /// window's corners and redraw the glass rim it covers.
 struct PanelShape: Equatable {
@@ -109,10 +98,13 @@ extension EnvironmentValues {
     }
 }
 
-/// What the controller publishes for the content.
+/// What the controller and the content tell each other: the panel's shape one way, the
+/// content's height (a page switch, a transcript growing) the other.
 @MainActor
 final class PanelGeometry: ObservableObject {
     @Published var shape = PanelShape(size: .zero, cornerRadius: PanelStyle.cornerRadius, hasGlassRim: false)
+    /// The content's ideal height changed; the window follows it.
+    var onContentHeightChange: (() -> Void)?
 }
 
 /// The content's root: its ideal height (which the window follows), held to the top of the
@@ -125,6 +117,10 @@ struct MenuBarPanelRoot<Content: View>: View {
         let shape = geometry.shape
         content
             .fixedSize(horizontal: false, vertical: true)
+            // Layout's final value, not the animation's frames: the window runs its own move.
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in
+                geometry.onContentHeightChange?()
+            }
             // Keeps the content clickable where only glass is behind it. Inset by a point so its
             // antialiased edge never shows beyond the glass.
             .background {
@@ -155,7 +151,7 @@ final class MenuBarPanelController: NSObject {
     let panel: MenuBarPanel
     private let container = NSView()
     private let surface: PanelSurfaceView
-    private let hosting: PanelHostingView<MenuBarPanelRoot<AnyView>>
+    private let hosting: NSHostingView<MenuBarPanelRoot<AnyView>>
     private let geometry: PanelGeometry
 
     /// Read each time it matters, so the setting can change while the panel is open.
@@ -190,14 +186,15 @@ final class MenuBarPanelController: NSObject {
         self.panel = panel
         self.geometry = geometry
         surface = PanelSurfaceView(cornerRadius: radius)
-        hosting = PanelHostingView(rootView: MenuBarPanelRoot(geometry: geometry, content: AnyView(content)))
+        hosting = NSHostingView(rootView: MenuBarPanelRoot(geometry: geometry, content: AnyView(content)))
         super.init()
 
-        // The window's frame comes from the controller; the content only reports its ideal size.
+        // The window's frame comes from the controller; the content only reports its ideal
+        // size, which `contentHeight` reads.
         hosting.sizingOptions = [.intrinsicContentSize]
         // The hidden title bar still counts as a safe area; the content fills the whole window.
         hosting.safeAreaRegions = []
-        hosting.onContentSizeChange = { [weak self] in self?.scheduleResize() }
+        geometry.onContentHeightChange = { [weak self] in self?.scheduleResize() }
 
         container.frame = NSRect(origin: .zero, size: panel.frame.size)
         surface.frame = container.bounds
@@ -312,8 +309,7 @@ final class MenuBarPanelController: NSObject {
         let height = contentHeight
         let target = targetFrame(contentHeight: height)
         let current = panel.frame
-        // Already on its way there: a repeated measurement (SwiftUI re-reports the same size as
-        // the hosting view is re-pinned) mustn't restart the move.
+        // Already on its way there: a repeated report of the same size mustn't restart the move.
         if link != nil, target == resizeTo { return }
         let animate = animated && isShown && current.height > 0 && target != current
             && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
