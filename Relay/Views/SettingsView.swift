@@ -1098,7 +1098,7 @@ private struct FilesNotGrantedBanner: View {
 
 // MARK: - Hover Link
 
-/// A text link that turns the URL chip blue on hover and uses a pointer cursor.
+/// A text link that takes the system accent color on hover and uses a pointer cursor.
 private struct HoverLink: View {
     let label: String
     let url: String
@@ -1112,7 +1112,7 @@ private struct HoverLink: View {
     var body: some View {
         Link(label, destination: URL(string: url)!)
             .font(.caption)
-            .foregroundStyle(isHovered ? ContentType.url.chipColor : Color.secondary.opacity(0.6))
+            .foregroundStyle(isHovered ? Color.accentColor : Color.secondary.opacity(0.6))
             .onHover { hovering in
                 isHovered = hovering
                 if hovering {
