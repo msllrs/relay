@@ -20,14 +20,15 @@ extension View {
 
 /// Sits over the panel's glass as Lilt's `HeaderBackdrop` sits over its own: a window-server
 /// backdrop blurring the content and the glass beneath it, clipped to the panel's corners where
-/// it reaches into one (a behind-window layer ignores the window's corner clip).
+/// it reaches into one (a behind-window layer ignores the window's corner clip), with the glass
+/// rim it blurs away drawn back on top.
 private struct ProgressiveEdgeBlurModifier: ViewModifier {
     let top: Bool
     let bottom: Bool
     let topHeight: CGFloat
     let bottomHeight: CGFloat
 
-    /// The panel this is in (nil outside it): its size and corner.
+    /// The panel this is in (nil outside it): its size, corner and whether it wears a rim.
     @Environment(\.panelShape) private var panel
     /// Each band's frame in the panel's coordinates.
     @State private var topBand: CGRect = .zero
@@ -70,6 +71,9 @@ private struct ProgressiveEdgeBlurModifier: ViewModifier {
             panelRect: clip?.rect
         )
         .frame(height: height)
+        // The backdrop blurs the glass's own hairline rim away where it covers it; draw the rim
+        // back on top, just within this band.
+        .overlay { rim(in: frame, flipped: flipped) }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(PanelShape.coordinateSpace)) } action: { band.wrappedValue = $0 }
         .opacity(visible ? 1 : 0)
         .animation(Self.animation, value: visible)
@@ -84,5 +88,34 @@ private struct ProgressiveEdgeBlurModifier: ViewModifier {
         let r = panel.cornerRadius
         guard band.minY < r || band.maxY > panel.size.height - r else { return nil }
         return (CGRect(origin: CGPoint(x: -band.minX, y: -band.minY), size: panel.size), r)
+    }
+
+    /// The window's rim where it crosses the band: the panel's whole rim, placed where the
+    /// window is relative to the band and cut to the band, fading out with the blur so it hands
+    /// back to the real rim. Only glass has a rim to restore.
+    @ViewBuilder
+    private func rim(in band: CGRect, flipped: Bool) -> some View {
+        if let panel, panel.hasGlassRim, panel.size.height > 0, band.height > 0 {
+            Color.clear
+                .frame(width: panel.size.width, height: panel.size.height)
+                .glassEdge(
+                    RoundedRectangle(cornerRadius: panel.cornerRadius, style: .continuous).inset(by: 0.5),
+                    opacity: PanelStyle.EdgeBlur.rimOpacity
+                )
+                .offset(x: -band.minX, y: -band.minY)
+                .frame(width: band.width, height: band.height, alignment: .topLeading)
+                .clipped()
+                .mask {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .black, location: 0),
+                            .init(color: .black, location: Self.fadeStart),
+                            .init(color: .clear, location: 1),
+                        ],
+                        startPoint: flipped ? .bottom : .top,
+                        endPoint: flipped ? .top : .bottom
+                    )
+                }
+        }
     }
 }
