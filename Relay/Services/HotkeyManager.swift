@@ -27,30 +27,28 @@ private func carbonModifiers(from flags: NSEvent.ModifierFlags) -> UInt32 {
     return carbon
 }
 
-/// CGEvent tap callback for the Esc-to-cancel monitor. The tap's run-loop
-/// source is scheduled on the main run loop, so this executes on the main
-/// thread. Returning nil consumes the event: the frontmost app never sees
-/// the Esc that cancelled a recording.
+/// CGEvent tap callback for the Esc-to-cancel monitor. Runs on EventTap's
+/// own thread (which also re-arms the tap when macOS disables it), so it
+/// decides from the event alone and only hops to the main thread
+/// asynchronously. Returning nil consumes the event: the frontmost app never
+/// sees the Esc that cancelled a recording.
 private func escTapCallback(
     proxy: CGEventTapProxy,
     type: CGEventType,
     event: CGEvent,
     refcon: UnsafeMutableRawPointer?
 ) -> Unmanaged<CGEvent>? {
-    guard let refcon else { return Unmanaged.passUnretained(event) }
+    guard let refcon, type == .keyDown,
+          event.getIntegerValueField(.keyboardEventKeycode) == 53 else {
+        return Unmanaged.passUnretained(event)
+    }
     let manager = Unmanaged<HotkeyManager>.fromOpaque(refcon).takeUnretainedValue()
 
-    // macOS disables taps it considers stalled; re-arm and let events flow.
-    if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-        MainActor.assumeIsolated { manager.reenableEscTap() }
-        return Unmanaged.passUnretained(event)
+    // Read escHandler on main: if the recording stopped before this runs,
+    // stopEscMonitor has already cleared it and the Esc does nothing.
+    DispatchQueue.main.async {
+        MainActor.assumeIsolated { manager.escHandler?() }
     }
-
-    guard type == .keyDown, event.getIntegerValueField(.keyboardEventKeycode) == 53 else {
-        return Unmanaged.passUnretained(event)
-    }
-
-    MainActor.assumeIsolated { manager.escHandler?() }
     return nil
 }
 
@@ -362,11 +360,6 @@ final class HotkeyManager {
         // If the global monitor returned nil despite accessibility appearing granted,
         // the TCC entry is stale (binary hash changed after an update).
         detectAccessibilityBrokenIfNeeded(globalMonitor: escGlobalMonitor)
-    }
-
-    /// Re-arm the tap after macOS disables it for stalling.
-    fileprivate func reenableEscTap() {
-        escEventTap?.reenable()
     }
 
     func stopEscMonitor() {
