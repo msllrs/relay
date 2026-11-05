@@ -34,8 +34,14 @@ private struct ProgressiveEdgeBlurModifier: ViewModifier {
     @State private var topBand: CGRect = .zero
     @State private var bottomBand: CGRect = .zero
 
-    /// Share of the band held at full strength before the fade begins.
-    private static let fadeStart = 0.3
+    /// Share of the band, from the edge, the backdrop is drawn at full opacity; above it the
+    /// backdrop fades out over the band's last stretch. The blur's own radius already ramps to
+    /// nothing across the whole band, so the fade only has to soften where the backdrop starts.
+    /// It used to begin at 0.3: over most of the band the content then showed sharp through a
+    /// fading, weaker blur of itself, so rows passing under the edge looked dimmed, not blurred.
+    /// Lilt gets away with its longer fade because a bar of full blur sits right beneath it.
+    /// See RelayTests/edge-blur-content-harness.swift.
+    private static let fadeStart = 0.8
     private static let animation = Animation.easeOut(duration: 0.12)
 
     func body(content: Content) -> some View {
