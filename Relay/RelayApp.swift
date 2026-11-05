@@ -1,25 +1,6 @@
 import Combine
 import SwiftUI
 
-/// NSHostingController that caps the popover height at 85% of screen visible area.
-/// Without this, a SwiftUI ScrollView claims infinite height and the popover either
-/// explodes to fill the screen or collapses. The cap gives ScrollView a finite proposal.
-final class MaxHeightHostingController<Content: View>: NSHostingController<Content> {
-    private static var maxScreenFraction: CGFloat { 0.85 }
-
-    override var preferredContentSize: NSSize {
-        get {
-            var size = super.preferredContentSize
-            size.width = min(size.width, 360)
-            if let screen = NSScreen.main {
-                size.height = min(size.height, screen.visibleFrame.height * Self.maxScreenFraction)
-            }
-            return size
-        }
-        set { super.preferredContentSize = newValue }
-    }
-}
-
 @main
 struct RelayApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
@@ -31,9 +12,9 @@ struct RelayApp: App {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
-    private let popover = NSPopover()
+    private var panel: MenuBarPanelController!
     private let appState = AppState()
     private var cancellables: [Any] = []
     private var lastIconState: MenuBarIconBuilder.IconState?
@@ -53,44 +34,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         if let button = statusItem.button {
             button.image = MenuBarIconBuilder.buildIcon(state: .normal)
-            button.action = #selector(togglePopover)
+            button.action = #selector(togglePanel)
             button.target = self
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
-            // Held-menu look while the popover is open comes from state (.on),
+            // Held-menu look while the panel is open comes from state (.on),
             // not highlight(): the click tracking's deferred unhighlight wipes
             // highlight() ~150ms after opening, blinking the icon for a frame.
             (button.cell as? NSButtonCell)?.showsStateBy = .changeBackgroundCellMask
 
             let dropView = StatusItemDropView(
                 appState: appState,
-                openPopover: { [weak self] in self?.showPopover() }
+                openPopover: { [weak self] in self?.showPanel() }
             )
             dropView.frame = button.bounds
             dropView.autoresizingMask = [.width, .height]
             button.addSubview(dropView)
         }
 
-        popover.contentSize = NSSize(width: 360, height: 10) // height is dynamic
-        popover.behavior = appState.pinPopover ? .applicationDefined : .transient
-        popover.animates = false // instant show/close prevents isShown race on rapid clicks
-        popover.delegate = self
-        popover.contentViewController = MaxHeightHostingController(
-            rootView: MenuBarPopover()
-                .environmentObject(appState)
-        )
+        // The menu bar UI, on Lilt's glass in a panel under the status item. Transient
+        // (closes on a click elsewhere or when Relay deactivates) unless pinned; the pin is
+        // read on every dismissal, so toggling it applies while the panel is open.
+        panel = MenuBarPanelController(content: MenuBarPopover().environmentObject(appState))
+        panel.isPinned = { [weak self] in self?.appState.pinPopover ?? false }
+        panel.onDidShow = { [weak self] in self?.panelDidShow() }
+        panel.onDidClose = { [weak self] reason in self?.panelDidClose(reason) }
 
-        // Switch popover behavior when pin state changes
-        cancellables.append(appState.$pinPopover
-            .removeDuplicates()
-            .sink { [weak self] pinned in
-                self?.popover.behavior = pinned ? .applicationDefined : .transient
-            })
-
-        // Close the popover when AppState asks (e.g. after copying)
+        // Close the panel when AppState asks (e.g. after copying)
         cancellables.append(appState.popoverCloseRequests
             .sink { [weak self] in
-                guard let self, self.popover.isShown else { return }
-                self.popover.close()
+                self?.panel.close(.requested)
             })
 
         // Update the icon when any AppState property changes.
@@ -105,7 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             .removeDuplicates()
             .sink { [weak self] isRecording in
                 guard let self, let button = self.statusItem.button else { return }
-                if isRecording && self.appState.showRecordingOverlay && !self.popover.isShown {
+                if isRecording && self.appState.showRecordingOverlay && !self.panel.isShown {
                     self.overlayController?.show(below: button)
                 } else {
                     self.overlayController?.hide()
@@ -117,7 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             .removeDuplicates()
             .sink { [weak self] showOverlay in
                 guard let self else { return }
-                if self.appState.isRecording && !self.popover.isShown {
+                if self.appState.isRecording && !self.panel.isShown {
                     if showOverlay, let button = self.statusItem.button {
                         self.overlayController?.show(below: button)
                     } else if !showOverlay {
@@ -179,23 +151,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
-    /// Clicking the Dock icon opens the popover (the app has no windows).
+    /// Clicking the Dock icon opens the panel (the app has no windows).
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !popover.isShown {
-            showPopover()
+        if !panel.isShown {
+            showPanel()
         }
         return false
     }
 
-    @objc private func togglePopover() {
+    @objc private func togglePanel() {
         let isRightClick = NSApp.currentEvent?.type == .rightMouseUp
 
         // Opt-in: left-click toggles recording; right-click keeps opening the
-        // popover. When the popover is already open, a click just closes it so
+        // panel. When the panel is already open, a click just closes it so
         // dismissing the panel can't accidentally start a recording.
         if appState.startRecordingOnMenubarClick,
            !isRightClick,
-           !popover.isShown {
+           !panel.isShown {
             if appState.voiceManager.isRecording {
                 appState.finishDictationAndStop()
             } else {
@@ -208,55 +180,72 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         // mode, where right-click is the only mouse path to the main panel.
         if isRightClick, !appState.startRecordingOnMenubarClick {
             appState.showSettings = true
-            if !popover.isShown {
-                showPopover()
+            if !panel.isShown {
+                showPanel()
             }
             return
         }
 
-        if popover.isShown {
-            popover.close()
+        if panel.isShown {
+            panel.close(.requested)
         } else {
             // Anchor-click race: when the click's mouse-down already dismissed
-            // the popover transiently, its mouse-up lands here with isShown ==
+            // the panel transiently, its mouse-up lands here with isShown ==
             // false and would instantly reopen it — reading as a dead click.
-            if ProcessInfo.processInfo.systemUptime - lastPopoverClose < 0.25 {
+            if ProcessInfo.processInfo.systemUptime - lastPanelClose < 0.25 {
                 return
             }
-            showPopover()
+            showPanel()
         }
     }
 
-    private var lastPopoverClose: TimeInterval = 0
+    private var lastPanelClose: TimeInterval = 0
+    /// How long after a click in another app to check who ended up active.
+    private static let focusRestoreDelay: TimeInterval = 0.15
 
-    private func showPopover() {
+    private func showPanel() {
         guard let button = statusItem.button else { return }
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        panel.show(below: button)
         // Activate after showing (the app needs a window for macOS to grant
         // cooperative activation): a background app that makeKey()s its
-        // popover window without being active is flagged as a "key thief" by
+        // panel window without being active is flagged as a "key thief" by
         // the WindowServer, which then defers HID event delivery — clicks on
         // the status item lag ~1s or get dropped.
         NSApp.activate()
-        popover.contentViewController?.view.window?.makeKey()
+        panel.panel.makeKey()
     }
 
-    // MARK: - NSPopoverDelegate
+    // MARK: - Panel show/close (what the NSPopoverDelegate callbacks did)
 
-    func popoverDidShow(_ notification: Notification) {
+    private func panelDidShow() {
         appState.popoverVisible = true
         statusItem.button?.state = .on
         overlayController?.hide()
     }
 
-    func popoverDidClose(_ notification: Notification) {
-        lastPopoverClose = ProcessInfo.processInfo.systemUptime
+    private func panelDidClose(_ reason: MenuBarPanelController.CloseReason) {
+        lastPanelClose = ProcessInfo.processInfo.systemUptime
         appState.popoverVisible = false
         statusItem.button?.state = .off
-        // We activated to show the popover; hand focus back to the app the
+        // We activated to show the panel; hand focus back to the app the
         // user was in so their typing doesn't land nowhere.
-        if NSApp.isActive, let previous = appState.lastExternalApp {
-            previous.activate()
+        switch reason {
+        case .requested:
+            if NSApp.isActive, let previous = appState.lastExternalApp {
+                previous.activate()
+            }
+        case .clickedOutside:
+            // The click may be activating the app it landed in; only take focus
+            // back if Relay is still active once it has (a click on another
+            // menu bar item, say, activates nothing).
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.focusRestoreDelay) { [weak self] in
+                guard let self, NSApp.isActive, !self.panel.isShown,
+                      let previous = self.appState.lastExternalApp else { return }
+                previous.activate()
+            }
+        case .appDeactivated:
+            // Another app is already active.
+            break
         }
         // Reset to the main page after popoverVisible is false, so the reset
         // is instant (no invisible cross-fade a quick reopen could catch).
