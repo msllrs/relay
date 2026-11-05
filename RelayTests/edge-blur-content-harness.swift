@@ -55,8 +55,17 @@ struct ScrollContent: View {
                     HStack {
                         Text("Voice note row \(i)").font(.system(size: 13))
                         Spacer()
-                        Picker("", selection: .constant(0)) { Text("Auto").tag(0); Text("Manual").tag(1) }
-                            .pickerStyle(.segmented).frame(width: 140)
+                        // Settings' rows alternate pickers and switches; a bright, saturated
+                        // switch is what blooms into a smear under a blur.
+                        if i.isMultiple(of: 2) {
+                            Picker("", selection: .constant(0)) { Text("Auto").tag(0); Text("Manual").tag(1) }
+                                .pickerStyle(.segmented).frame(width: 140)
+                        } else {
+                            // Drawn, not a Toggle: this window is never key, so a real switch
+                            // would render in its grey inactive look.
+                            Capsule().fill(Color.pink).frame(width: 26, height: 15)
+                                .overlay(alignment: .trailing) { Circle().fill(.white).padding(1.5) }
+                        }
                     }
                 }
             }
