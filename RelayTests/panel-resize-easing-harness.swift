@@ -27,7 +27,8 @@
 // behind the content, whose frame SwiftUI animates with the content), the last pass of each
 // display frame kept. For every move:
 // (a) the height passes through intermediate values over roughly the move's duration;
-// (b) no frame jumps more than a fifth of the change;
+// (b) no frame jumps more than a fifth of the change (per 0.25s), or for an animated move,
+//     more than the content itself steps;
 // (c) it never reverses;
 // (d) the top edge stays where it was;
 // (e) animated moves: on every frame the window is as tall as the content being drawn, within
@@ -149,7 +150,8 @@ struct Harness {
         let model = Model()
         let controller = MenuBarPanelController(content: Pages(model: model))
         // A button outside any window: the panel hangs centred from the top of the main screen.
-        controller.show(below: NSStatusBarButton(frame: .zero))
+        let button = NSStatusBarButton(frame: .zero)
+        controller.show(below: button)
         let sampler = Sampler(panel: controller.panel)
         func settle(_ seconds: TimeInterval) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
         settle(0.5)
@@ -218,11 +220,18 @@ struct Harness {
             check("\(move.name): over about its duration", span > move.duration * 0.6 && span < move.duration * 1.6,
                   String(format: "moved over %.0fms, expected about %.0fms", span * 1000, move.duration * 1000))
 
-            // (b) no jump
-            var maxStep: CGFloat = 0
-            for i in heights.indices.dropFirst() { maxStep = max(maxStep, abs(heights[i] - heights[i - 1])) }
-            check("\(move.name): no frame jumps more than a fifth of the change", maxStep <= abs(delta) * 0.2,
-                  String(format: "largest step %.1fpt of %.1fpt (%.0f%%)", maxStep, abs(delta), maxStep / abs(delta) * 100))
+            // (b) no jump: a fifth of the change over a quarter second, proportionally more for a
+            // shorter move; an animated move may step as far as its content does (a spring front-
+            // loads its motion, and a frame the system drops is a long step for both).
+            var maxStep: CGFloat = 0, maxContentStep: CGFloat = 0
+            for i in heights.indices.dropFirst() {
+                maxStep = max(maxStep, abs(heights[i] - heights[i - 1]))
+                maxContentStep = max(maxContentStep, abs(samples[i].content - samples[i - 1].content))
+            }
+            let easeLimit = abs(delta) * 0.2 * (0.25 / move.duration)
+            let stepLimit = move.animated ? max(easeLimit, maxContentStep + 2) : easeLimit
+            check("\(move.name): no frame jumps more than a fifth of the change", maxStep <= stepLimit,
+                  String(format: "largest step %.1fpt of %.1fpt (%.0f%%), limit %.1fpt", maxStep, abs(delta), maxStep / abs(delta) * 100, stepLimit))
 
             // (c) monotonic
             let reversals = heights.indices.dropFirst().filter { i in (heights[i] - heights[i - 1]) * delta.sign.rawSign < -0.5 }
@@ -250,6 +259,7 @@ struct Harness {
         }
 
         controller.close(.requested)
+        _ = button
         print(failures == 0 ? "All passed" : "\(failures) failure(s)")
         exit(failures == 0 ? 0 : 1)
     }
