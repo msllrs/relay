@@ -3,7 +3,7 @@
 // glass with a blur strip beside each. Run with:
 //   cat Relay/Views/PanelStyle.swift Relay/Views/GlassEdge.swift Relay/Views/PanelSurfaceView.swift \
 //       Relay/MenuBarPanelPlacement.swift Relay/MenuBarPanel.swift Relay/Views/ProgressiveBlurBackdrop.swift \
-//       Relay/Views/ProgressiveEdgeBlur.swift RelayTests/panel-bar-blur-harness.swift > /tmp/pbb-test.swift \
+//       Relay/Views/PanelScrollBars.swift RelayTests/panel-bar-blur-harness.swift > /tmp/pbb-test.swift \
 //     && swiftc -parse-as-library -swift-version 6 /tmp/pbb-test.swift -o /tmp/pbb-test && /tmp/pbb-test
 // Exits non-zero on failure. Needs Screen Recording for the terminal (the backdrop is composited by
 // the window server, so only the screen shows it). Puts a window in the middle of the main screen
@@ -32,6 +32,7 @@
 //     blur reaching out from an empty bar): every 4pt slice of the reach keeps 80% of the middle's
 //     contrast. Likewise above the footer at rest at the bottom.
 // (d) The page's height still follows its content up to the cap (the panel's morph reads it).
+// (e) The bars' buttons take clicks over the content scrolled beneath them.
 
 import AppKit
 import SwiftUI
@@ -39,8 +40,8 @@ import SwiftUI
 let env = ProcessInfo.processInfo.environment
 let contentKind = env["PBB_CONTENT"] ?? "stripes"
 
-/// Lilt's reach past the bar (`SurfaceDefaults.json` glass `headerBlur.reach`).
-let reach: CGFloat = 32
+/// How far the blur reaches past a bar (Lilt's glass `headerBlur.reach`).
+let reach = PanelStyle.EdgeBlur.reach
 /// The scroller's cap, as Settings' `maxScrollHeight`.
 let maxContentHeight: CGFloat = 300
 
@@ -49,6 +50,9 @@ let maxContentHeight: CGFloat = 300
     static let shared = Frames()
     var header: CGRect = .zero
     var footer: CGRect = .zero
+    /// The close button and Quit, which must take clicks over the content scrolled beneath.
+    var close: CGRect = .zero
+    var quit: CGRect = .zero
     /// Where the harness has the scroller go.
     @Published var position = ScrollPosition(edge: .top)
 }
@@ -91,7 +95,11 @@ struct Header: View {
         HStack {
             Text("Settings").font(.system(size: 14, weight: .semibold)).offset(y: 1)
             Spacer()
-            Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).frame(width: 24, height: 24)
+            Button {} label: {
+                Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).frame(width: 24, height: 24).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(PanelShape.coordinateSpace)) } action: { Frames.shared.close = $0 }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
@@ -113,7 +121,9 @@ struct Footer: View {
                 Spacer()
                 Button("Check for Updates") {}.font(.caption).controlSize(.small)
             }
-            Button("Quit Relay") {}.font(.caption).controlSize(.small).frame(maxWidth: .infinity, alignment: .trailing)
+            Button("Quit Relay") {}.font(.caption).controlSize(.small)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(PanelShape.coordinateSpace)) } action: { Frames.shared.quit = $0 }
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 16)
@@ -121,34 +131,17 @@ struct Footer: View {
     }
 }
 
-private struct Edges: Equatable { var up: Bool; var down: Bool }
-
 /// SettingsPage's arrangement.
 struct Page: View {
     var rows: Int = 400
     @ObservedObject private var frames = Frames.shared
-    @State private var canScrollUp = false
-    @State private var canScrollDown = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            Header()
-            ScrollView(.vertical, showsIndicators: false) { ScrollContent(rows: rows) }
-                .scrollPosition($frames.position)
-                .onScrollGeometryChange(for: Edges.self) { geo in
-                    let overflow = geo.contentSize.height - geo.contentOffset.y - geo.containerSize.height
-                    return Edges(up: geo.contentOffset.y > 5, down: overflow > 5)
-                } action: { _, edges in
-                    canScrollUp = edges.up
-                    canScrollDown = edges.down
-                }
-                .progressiveEdgeBlur(top: canScrollUp, bottom: canScrollDown)
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(maxHeight: maxContentHeight)
-                .fixedSize(horizontal: false, vertical: true)
-            Footer()
-        }
-        .frame(width: PanelStyle.width)
+        ScrollView(.vertical, showsIndicators: false) { ScrollContent(rows: rows) }
+            .scrollPosition($frames.position)
+            .scrollBounceBehavior(.basedOnSize)
+            .panelScrollBars(maxContentHeight: maxContentHeight) { Header() } bottom: { Footer() }
+            .frame(width: PanelStyle.width)
     }
 }
 
@@ -268,6 +261,19 @@ struct Harness {
         // Half way down the 800pt of rows.
         Frames.shared.position.scrollTo(y: 250)
         guard let middle = shot("middle") else { exit(1) }
+        // (e) With content under the bars, a click on a bar's button lands on the bar, not on
+        // the scroll view beneath it.
+        func landsOnBar(_ rect: CGRect) -> Bool {
+            let point = NSPoint(x: rect.midX, y: hosting.bounds.height - rect.midY)
+            guard let hit = hosting.hitTest(point) else { return false }
+            var view: NSView? = hit
+            while let v = view { if v is NSScrollView { return false }; view = v.superview }
+            return true
+        }
+        check("the close button takes clicks over the content", landsOnBar(Frames.shared.close))
+        check("Quit takes clicks over the content", landsOnBar(Frames.shared.quit))
+        // The control: the probe does find the scroll view where nothing covers it.
+        check("a click between the bars lands on the scroller", !landsOnBar(CGRect(x: 180, y: 200, width: 0, height: 0)))
         Frames.shared.position.scrollTo(edge: .bottom)
         guard let bottom = shot("bottom") else { exit(1) }
         panel.orderOut(nil)

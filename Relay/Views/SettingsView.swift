@@ -2,23 +2,16 @@ import SwiftUI
 
 // MARK: - Settings Page
 
-private struct SettingsScrollEdges: Equatable {
-    var canScrollUp: Bool
-    var canScrollDown: Bool
-}
-
 struct SettingsPage: View {
     @EnvironmentObject var appState: AppState
     @Binding var showSettings: Bool
     @ObservedObject var voiceManager: VoiceManager
     @ObservedObject var updaterManager: UpdaterManager
-    @State private var canScrollUp = false
-    @State private var canScrollDown = false
 
     private static let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
     private static let buildNumber = Bundle.main.infoDictionary?["CFBundleVersion"] as? String
 
-    /// The scrollable sections, shared by the scroller and its blurred twins.
+    /// The scrollable sections.
     private var sectionsContent: some View {
         VStack(alignment: .leading, spacing: 8) {
             voiceSection
@@ -47,55 +40,24 @@ struct SettingsPage: View {
     }
 
 
-    /// Cap the sections scroll area so a growing settings list doesn't push the
-    /// popover off screen. The footer stays pinned below the scroll area.
+    /// Cap the sections' scroll area (between the header and footer) so a growing settings
+    /// list doesn't push the popover off screen.
     private var maxScrollHeight: CGFloat {
         let screenHeight = NSScreen.main?.visibleFrame.height ?? 800
         return min(560, screenHeight * 0.85 - 160)
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Header
-            HStack {
-                Text("Settings")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .scaleEffect(showSettings ? 1 : 0.85, anchor: .leading)
-                    .blur(radius: showSettings ? 0 : 3)
-                    .opacity(showSettings ? 1 : 0)
-                    .offset(y: 1)
-                    .animation(appState.pageTransitionAnimation, value: showSettings)
-
-                Spacer()
-
-                SettingsGearButton(showSettings: $showSettings)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-
-            // Sections scroll once they exceed the max height; sized to content
-            // below that so the popover height morph keeps working.
-            ScrollView(.vertical, showsIndicators: false) {
-                sectionsContent
-            }
-            .onScrollGeometryChange(for: SettingsScrollEdges.self) { geo in
-                let overflow = geo.contentSize.height - geo.contentOffset.y - geo.containerSize.height
-                return SettingsScrollEdges(
-                    canScrollUp: geo.contentOffset.y > 5,
-                    canScrollDown: overflow > 5
-                )
-            } action: { _, edges in
-                canScrollUp = edges.canScrollUp
-                canScrollDown = edges.canScrollDown
-            }
-            .progressiveEdgeBlur(top: canScrollUp, bottom: canScrollDown)
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(maxHeight: maxScrollHeight)
-            .fixedSize(horizontal: false, vertical: true)
-
-            // Footer pinned below the scroll area — no top padding, so the
-            // bottom edge blur hugs the footer divider.
+        // The sections fill the page and scroll under the header and footer, which float over
+        // them as see-through bars with the blur behind them (see `panelScrollBars`). Sized to
+        // content up to the cap, so the panel's height morph keeps working.
+        ScrollView(.vertical, showsIndicators: false) {
+            sectionsContent
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .panelScrollBars(maxContentHeight: maxScrollHeight) {
+            header
+        } bottom: {
             footerSection
                 .padding(.horizontal, 16)
                 .padding(.bottom, 16)
@@ -105,6 +67,25 @@ struct SettingsPage: View {
                 appState.refreshAccessibilityStatus()
             }
         }
+    }
+
+    private var header: some View {
+        HStack {
+            Text("Settings")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.primary)
+                .scaleEffect(showSettings ? 1 : 0.85, anchor: .leading)
+                .blur(radius: showSettings ? 0 : 3)
+                .opacity(showSettings ? 1 : 0)
+                .offset(y: 1)
+                .animation(appState.pageTransitionAnimation, value: showSettings)
+
+            Spacer()
+
+            SettingsGearButton(showSettings: $showSettings)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
     }
 
     // MARK: - Sections

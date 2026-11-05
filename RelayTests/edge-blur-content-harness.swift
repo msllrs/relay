@@ -2,7 +2,7 @@
 // covers it, not leave it sharp and only dimmed. Run with:
 //   cat Relay/Views/PanelStyle.swift Relay/Views/GlassEdge.swift Relay/Views/PanelSurfaceView.swift \
 //       Relay/MenuBarPanelPlacement.swift Relay/MenuBarPanel.swift Relay/Views/ProgressiveBlurBackdrop.swift \
-//       Relay/Views/ProgressiveEdgeBlur.swift RelayTests/edge-blur-content-harness.swift > /tmp/ebc-test.swift \
+//       Relay/Views/PanelScrollBars.swift RelayTests/edge-blur-content-harness.swift > /tmp/ebc-test.swift \
 //     && swiftc -parse-as-library -swift-version 6 /tmp/ebc-test.swift -o /tmp/ebc-test && /tmp/ebc-test
 // Exits non-zero on failure. Needs Screen Recording for the terminal: the backdrop is composited
 // by the window server, so the only honest picture of it is the screen. Puts a window in the
@@ -28,10 +28,14 @@
 // is under a third of the middle's contrast. A layer faded to opacity a over sharp content
 // leaves (1 - a) of its contrast, so a third means the content there is at least two thirds
 // blurred, not crossfaded; a blur of a few points already flattens a 4pt pattern to a few
-// percent. Only the top slice is spared: the ramp starts from nothing there. (Lilt's own band
-// crossfades over its 32pt reach as Relay's did, and would fail this there; it reads as a blur
-// because the 52pt of full blur under its bar sits right beneath. Relay's band has no bar to
-// lean on, so the band itself has to blur.)
+// percent.
+//
+// Since Settings' header and footer became bars the content scrolls under (see
+// panel-bar-blur-harness.swift), "relay" mounts the production bars (`panelScrollBars`) with a
+// bottom bar as tall as Lilt's header bar, and both layouts are judged the same way: the band is
+// the bar and the reach past it, and the slices under the bar must be blurred. The reach itself
+// crossfades by design, as Lilt's does; it reads as a blur because full blur sits under the bar
+// right beside it, and the other harness checks it rises without a step.
 
 import AppKit
 import SwiftUI
@@ -40,11 +44,11 @@ let env = ProcessInfo.processInfo.environment
 let layout = env["EBC_LAYOUT"] ?? "relay"
 let contentKind = env["EBC_CONTENT"] ?? "stripes"
 
-/// The scroll view's height and the bottom band's: Settings' default 36pt band, or Lilt's 52pt
-/// header bar (row 32, insets 12 and 8) and the 32pt reach below it.
+/// The scroll view's height and the bottom band's: Lilt's 52pt header bar (row 32, insets 12 and
+/// 8) and the 32pt reach past it.
 let scrollHeight: CGFloat = 300
-let liltBar: CGFloat = 52, liltReach: CGFloat = 32
-let bandHeight: CGFloat = layout == "lilt" ? liltBar + liltReach : 36
+let liltBar: CGFloat = 52, liltReach: CGFloat = PanelStyle.EdgeBlur.reach
+let bandHeight: CGFloat = liltBar + liltReach
 let footerHeight: CGFloat = 40
 
 struct ScrollContent: View {
@@ -80,14 +84,19 @@ struct ScrollContent: View {
     }
 }
 
-/// Settings' scroll area: a fixed-height scroll view with more content than it shows, the edge
-/// blur at its bottom only, the footer below it.
+/// Settings' arrangement: the production bars, a bottom bar the content scrolls under.
 struct RelayLayout: View {
     var body: some View {
         VStack(spacing: 0) {
             ScrollView { ScrollContent() }
                 .scrollIndicators(.never)
-                .progressiveEdgeBlur(top: false, bottom: true)
+                .panelScrollBars(maxContentHeight: scrollHeight - liltBar) {
+                    // No header. A sized view, not EmptyView: modifiers on an EmptyView measure
+                    // the backdrop behind it instead, which grows with what it measures.
+                    Color.clear.frame(height: 0)
+                } bottom: {
+                    Color.clear.frame(height: liltBar)
+                }
                 .frame(height: scrollHeight)
             Color.clear.frame(height: footerHeight)
         }
@@ -219,14 +228,14 @@ struct Harness {
             let bottom = min(top + slice, scrollHeight)
             let c = contrast(lum, width: image.width, x0: x0, x1: x1, y0: px(top), y1: px(bottom))
             let ratio = middle > 0 ? c / middle : 1
-            let judged = top >= scrollHeight - bandHeight + slice - 0.5
+            let judged = top >= scrollHeight - liltBar - 0.5
             if judged { worst = max(worst, ratio) }
-            print(String(format: "  %5.1f-%5.1fpt  %.3f%@", Double(top), Double(bottom), ratio, judged ? "" : "  (top slice, not judged)"))
+            print(String(format: "  %5.1f-%5.1fpt  %.3f%@", Double(top), Double(bottom), ratio, judged ? "" : "  (reach, not judged)"))
             top = bottom
         }
         if contentKind == "stripes" {
             check("the lines are sharp in the middle", middle > 0.1, String(format: "%.4f", middle))
-            check("the lines are blurred, not faded, below the band's top slice", worst < 1.0 / 3, String(format: "worst ratio %.3f", worst))
+            check("the lines are blurred, not faded, under the bar", worst < 1.0 / 3, String(format: "worst ratio %.3f", worst))
         }
         exit(failures == 0 ? 0 : 1)
     }
