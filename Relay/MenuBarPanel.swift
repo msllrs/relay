@@ -312,6 +312,9 @@ final class MenuBarPanelController: NSObject {
         let height = contentHeight
         let target = targetFrame(contentHeight: height)
         let current = panel.frame
+        // Already on its way there: a repeated measurement (SwiftUI re-reports the same size as
+        // the hosting view is re-pinned) mustn't restart the move.
+        if link != nil, target == resizeTo { return }
         let animate = animated && isShown && current.height > 0 && target != current
             && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         // The content never shifts while the window moves: pinned to the top and as tall as
