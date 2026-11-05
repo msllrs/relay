@@ -67,4 +67,46 @@ enum PanelStyle {
         /// The glass rim redrawn over the blur; 1 is the full rim.
         static let rimOpacity: Double = 0.45
     }
+
+    /// The glass the panel's controls sit on (the record pill, Clear Stack, Copy Prompt): Lilt's
+    /// header-control surface as it ships (`HeaderControlStyle.standard`, SwiftUI glass in its
+    /// `.clear` mode, and the `glass` window style's `headerControls` entries of
+    /// `SurfaceDefaults.json`), with Relay's own shape and hover step.
+    enum ControlGlass {
+        /// Relay's control shape: 36pt tall, a 10pt corner.
+        static let height: CGFloat = 36
+        static let cornerRadius: CGFloat = 10
+
+        /// Lilt's `.clear` mode: the less frosted glass, more of what's behind (over the panel's
+        /// own glass, the page).
+        static let clearBase = true
+        /// The glass answers the pointer (Lilt's `interactive`).
+        static let interactive = true
+        /// A neutral tint fed into the glass where no state colours it (Lilt's `glassTint`: none).
+        static let neutralTint: Double = 0
+        /// A neutral fill behind the glass (Lilt's `backing`: none).
+        static let backing: Double = 0
+        /// Lilt's lit hairline over the system's own edge: off, at this strength when on.
+        static let rim = false
+        static let rimOpacity: Double = 0.5
+        /// A state colour handed to the glass (Copied!). Relay's own Copied! strength rather than
+        /// Lilt's cast `tintOpacity` (0.6): that is for a cover's muted container colour, and at it
+        /// the success green swamps its own green label.
+        static let tintOpacity: Double = 0.12
+
+        /// Over the glass while hovered, or while the pill records: Relay's hover step.
+        static let highlightOpacity: Double = 0.04
+
+        /// Without glass (before macOS 26, or with Reduce Transparency on): Relay's flat fills,
+        /// as the controls were drawn before, as Lilt falls back to its flat mode.
+        enum Flat {
+            static let fillOpacity: Double = 0.1
+            static let highlightedFillOpacity: Double = 0.14
+            /// The record pill's quieter fill.
+            static let quietFillOpacity: Double = 0.07
+            static let quietHighlightedFillOpacity: Double = 0.1
+            /// A state colour as a fill.
+            static let tintOpacity: Double = 0.12
+        }
+    }
 }
