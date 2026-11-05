@@ -9,9 +9,9 @@ enum CaptureScope: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .crop: "Crop to mark"
+        case .crop: "Crop"
         case .window: "Window"
-        case .fullScreen: "Full screen"
+        case .fullScreen: "Screen"
         }
     }
 }
