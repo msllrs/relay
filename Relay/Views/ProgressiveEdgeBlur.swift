@@ -1,210 +1,199 @@
 import AppKit
+import ObjectiveC
 import QuartzCore
 import SwiftUI
 
-private enum ProgressiveBlurEdge: Equatable {
-    case top
-    case bottom
-}
-
 extension View {
+    /// Blurs scrolling content progressively where it meets a fixed edge: full
+    /// strength at the edge, fading to nothing over `topHeight`/`bottomHeight`.
+    /// Falls back to the plain edge fade when the private blur isn't available.
     func progressiveEdgeBlur(
         top: Bool,
         bottom: Bool,
         topHeight: CGFloat = 36,
         bottomHeight: CGFloat = 36,
-        radius: CGFloat = 18
+        radius: Double = 24
     ) -> some View {
-        modifier(
-            ProgressiveEdgeBlurModifier(
-                top: top,
-                bottom: bottom,
-                topHeight: topHeight,
-                bottomHeight: bottomHeight,
-                radius: radius
-            )
-        )
+        modifier(ProgressiveEdgeBlurModifier(
+            top: top, bottom: bottom,
+            topHeight: topHeight, bottomHeight: bottomHeight,
+            radius: radius
+        ))
     }
 }
 
-struct ProgressiveEdgeBlurModifier: ViewModifier {
+private struct ProgressiveEdgeBlurModifier: ViewModifier {
     let top: Bool
     let bottom: Bool
     let topHeight: CGFloat
     let bottomHeight: CGFloat
-    let radius: CGFloat
+    let radius: Double
+
+    private static let animation = Animation.easeOut(duration: 0.12)
 
     func body(content: Content) -> some View {
-        content
-            .overlay(alignment: .top) {
-                ProgressiveEdgeBlurView(edge: .top, radius: radius)
-                    .frame(height: top ? topHeight : 0)
-                    .opacity(top ? 1 : 0)
-                    .clipped()
-                    .allowsHitTesting(false)
-                    .animation(.easeOut(duration: 0.12), value: top)
+        if ProgressiveBlurBackdrop.isAvailable {
+            content
+                .overlay(alignment: .top) { edge(visible: top, height: topHeight, flipped: false) }
+                .overlay(alignment: .bottom) { edge(visible: bottom, height: bottomHeight, flipped: true) }
+        } else {
+            content.mask {
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                        .frame(height: top ? topHeight : 0)
+                    Rectangle().fill(.black)
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                        .frame(height: bottom ? bottomHeight : 0)
+                }
+                .animation(Self.animation, value: top)
+                .animation(Self.animation, value: bottom)
             }
-            .overlay(alignment: .bottom) {
-                ProgressiveEdgeBlurView(edge: .bottom, radius: radius)
-                    .frame(height: bottom ? bottomHeight : 0)
-                    .opacity(bottom ? 1 : 0)
-                    .clipped()
-                    .allowsHitTesting(false)
-                    .animation(.easeOut(duration: 0.12), value: bottom)
-            }
+        }
+    }
+
+    private func edge(visible: Bool, height: CGFloat, flipped: Bool) -> some View {
+        ProgressiveBlurBackdrop(radius: radius, flipped: flipped)
+            .frame(height: height)
+            .opacity(visible ? 1 : 0)
+            .animation(Self.animation, value: visible)
+            .allowsHitTesting(false)
     }
 }
 
-private struct ProgressiveEdgeBlurView: NSViewRepresentable {
-    let edge: ProgressiveBlurEdge
-    let radius: CGFloat
+/// A real progressive blur: a Core Animation backdrop layer whose blur radius
+/// ramps from full at one edge to nothing at the other. Ported from Lilt. It
+/// goes through private classes (`CABackdropLayer`, `CAFilter` with the
+/// `variableBlur` type), so everything is looked up at runtime and
+/// `isAvailable` gates its use.
+///
+/// The backdrop renders in-process from the layers beneath it, so it blurs the
+/// popover's own scrolling content. An NSVisualEffectView can't: it samples
+/// behind the window, which is why the earlier attempts here only produced a
+/// flat frosted band.
+struct ProgressiveBlurBackdrop: NSViewRepresentable {
+    /// Blur radius in points at the strong edge.
+    var radius: Double
+    /// Strong edge at the bottom, fading upward.
+    var flipped = false
 
-    func makeNSView(context: Context) -> ProgressiveEdgeBlurNSView {
-        let view = ProgressiveEdgeBlurNSView()
-        view.configure(edge: edge, radius: radius)
-        return view
+    /// True when the private classes exist and accept the filter we need.
+    static let isAvailable: Bool = {
+        guard NSClassFromString("CABackdropLayer") is CALayer.Type else { return false }
+        return makeFilter("variableBlur") != nil
+    }()
+
+    func makeNSView(context: Context) -> BackdropHostView { BackdropHostView() }
+
+    func updateNSView(_ view: BackdropHostView, context: Context) {
+        view.configure(radius: radius, flipped: flipped)
     }
 
-    func updateNSView(_ nsView: ProgressiveEdgeBlurNSView, context: Context) {
-        nsView.configure(edge: edge, radius: radius)
+    /// `+[CAFilter filterWithType:]`, reached dynamically.
+    fileprivate static func makeFilter(_ type: String) -> NSObject? {
+        guard let cls = NSClassFromString("CAFilter") as? NSObject.Type else { return nil }
+        let selector = NSSelectorFromString("filterWithType:")
+        guard cls.responds(to: selector) else { return nil }
+        return cls.perform(selector, with: type)?.takeUnretainedValue() as? NSObject
     }
 }
 
-private final class ProgressiveEdgeBlurNSView: NSVisualEffectView {
-    private let edgeMaskLayer = CAGradientLayer()
-    private var edge: ProgressiveBlurEdge = .top
-    private var blurRadius: CGFloat = 18
-    private var lastFilterSize: CGSize = .zero
+final class BackdropHostView: NSView {
+    private var backdrop: CALayer?
+    /// Fades the whole effect out toward the weak edge, so content melts into
+    /// the blur instead of meeting a hard line where it stops.
+    private let fade = CAGradientLayer()
+    private var radius = 0.0
+    private var rampFlipped = false
+    private var maskSize = CGSize.zero
 
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        blendingMode = .behindWindow
-        material = .popover
-        state = .active
+    override init(frame: NSRect) {
+        super.init(frame: frame)
         wantsLayer = true
-        layer?.masksToBounds = true
-        layer?.mask = edgeMaskLayer
+        guard let type = NSClassFromString("CABackdropLayer") as? CALayer.Type else { return }
+        let layer = type.init()
+        // The blur never needs full resolution; half is what the system uses.
+        if layer.responds(to: NSSelectorFromString("setScale:")) { layer.setValue(0.5, forKey: "scale") }
+        // `windowServerAware` is the private switch between renderers: false
+        // renders here from Relay's own layers only. It's a BOOL, checked
+        // before the write since a wrong type through KVC raises.
+        if Self.isBoolProperty("windowServerAware", of: layer) { layer.setValue(false, forKey: "windowServerAware") }
+        fade.colors = [NSColor.black.cgColor, NSColor.clear.cgColor]
+        layer.mask = fade
+        self.layer?.addSublayer(layer)
+        backdrop = layer
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        return nil
-    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    func configure(edge: ProgressiveBlurEdge, radius: CGFloat) {
-        let changed = self.edge != edge || blurRadius != radius
-        self.edge = edge
-        blurRadius = radius
-        if changed {
-            updateGradientMask()
-            updateVariableBlurFilterIfNeeded(force: true)
-        }
+    override var isFlipped: Bool { false }
+
+    func configure(radius: Double, flipped: Bool) {
+        guard radius != self.radius || flipped != rampFlipped else { return }
+        self.radius = radius
+        rampFlipped = flipped
+        maskSize = .zero
+        needsLayout = true
     }
 
     override func layout() {
         super.layout()
-        updateGradientMask()
-        updateVariableBlurFilterIfNeeded(force: false)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        backdrop?.frame = bounds
+        fade.frame = bounds
+        // Layer coordinates are y-up: the top edge is y = 1.
+        fade.startPoint = CGPoint(x: 0.5, y: rampFlipped ? 0 : 1)
+        fade.endPoint = CGPoint(x: 0.5, y: rampFlipped ? 1 : 0)
+        CATransaction.commit()
+        applyFilters()
     }
 
-    private func updateGradientMask() {
-        edgeMaskLayer.frame = bounds
-        edgeMaskLayer.startPoint = CGPoint(x: 0.5, y: 0)
-        edgeMaskLayer.endPoint = CGPoint(x: 0.5, y: 1)
-
-        switch edge {
-        case .top:
-            edgeMaskLayer.colors = [
-                NSColor.black.cgColor,
-                NSColor.black.withAlphaComponent(0).cgColor,
-            ]
-        case .bottom:
-            edgeMaskLayer.colors = [
-                NSColor.black.withAlphaComponent(0).cgColor,
-                NSColor.black.cgColor,
-            ]
-        }
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        maskSize = .zero
+        applyFilters()
     }
 
-    private func updateVariableBlurFilterIfNeeded(force: Bool) {
-        guard bounds.width > 1, bounds.height > 1 else { return }
-        guard force || bounds.size != lastFilterSize else { return }
-        lastFilterSize = bounds.size
-
-        guard let maskImage = Self.makeVariableBlurMask(
-            size: bounds.size,
-            scale: window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2,
-            edge: edge
-        ), let filter = Self.makeVariableBlurFilter(radius: blurRadius, maskImage: maskImage) else {
-            layer?.backgroundFilters = nil
-            return
-        }
-
-        layer?.backgroundFilters = [filter]
+    /// The filter maps its mask image 1:1 in pixels (it doesn't stretch it),
+    /// so the mask is rebuilt whenever the layer's pixel size changes, and the
+    /// filter array is reassigned because edits in place aren't picked up.
+    private func applyFilters() {
+        guard let backdrop, bounds.width > 0, bounds.height > 0 else { return }
+        let scale = window?.backingScaleFactor ?? 2
+        let size = CGSize(width: (bounds.width * scale).rounded(), height: (bounds.height * scale).rounded())
+        guard size != maskSize else { return }
+        maskSize = size
+        guard let blur = ProgressiveBlurBackdrop.makeFilter("variableBlur"),
+              let mask = Self.rampMask(size: size, flipped: rampFlipped) else { return }
+        blur.setValue(radius, forKey: "inputRadius")
+        blur.setValue(mask, forKey: "inputMaskImage")
+        blur.setValue(true, forKey: "inputNormalizeEdges")
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        backdrop.filters = [blur]
+        CATransaction.commit()
     }
 
-    private static func makeVariableBlurFilter(radius: CGFloat, maskImage: CGImage) -> Any? {
-        // CAFilter is private API, so keep it behind runtime lookup and let
-        // NSVisualEffectView's normal material handle unsupported systems.
-        guard let filterClass = NSClassFromString("CAFilter") as? NSObject.Type else {
-            return nil
-        }
-
-        let selector = NSSelectorFromString("filterWithType:")
-        guard filterClass.responds(to: selector),
-              let unmanagedFilter = filterClass.perform(selector, with: "variableBlur") else {
-            return nil
-        }
-
-        let filter = unmanagedFilter.takeUnretainedValue() as? NSObject
-        filter?.setValue(radius, forKey: "inputRadius")
-        filter?.setValue(maskImage, forKey: "inputMaskImage")
-        filter?.setValue(true, forKey: "inputNormalizeEdges")
-        return filter
-    }
-
-    private static func makeVariableBlurMask(
-        size: CGSize,
-        scale: CGFloat,
-        edge: ProgressiveBlurEdge
-    ) -> CGImage? {
-        let pixelWidth = max(1, Int(size.width * scale))
-        let pixelHeight = max(1, Int(size.height * scale))
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
+    /// The variable blur reads the mask's alpha: opaque is the full radius,
+    /// clear is none.
+    private static func rampMask(size: CGSize, flipped: Bool) -> CGImage? {
+        let space = CGColorSpaceCreateDeviceRGB()
         guard let context = CGContext(
-            data: nil,
-            width: pixelWidth,
-            height: pixelHeight,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: colorSpace,
+            data: nil, width: Int(size.width), height: Int(size.height),
+            bitsPerComponent: 8, bytesPerRow: 0, space: space,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else {
-            return nil
-        }
-
-        let opaque = NSColor.white.cgColor
-        let transparent = NSColor.black.cgColor
-        let colors: [CGColor]
-        switch edge {
-        case .top:
-            colors = [opaque, transparent]
-        case .bottom:
-            colors = [transparent, opaque]
-        }
-
-        guard let gradient = CGGradient(colorsSpace: colorSpace, colors: colors as CFArray, locations: [0, 1]) else {
-            return nil
-        }
-
-        context.translateBy(x: 0, y: CGFloat(pixelHeight))
-        context.scaleBy(x: 1, y: -1)
-        context.drawLinearGradient(
-            gradient,
-            start: CGPoint(x: 0, y: 0),
-            end: CGPoint(x: 0, y: pixelHeight),
-            options: []
-        )
+        ) else { return nil }
+        let colors = [CGColor(red: 0, green: 0, blue: 0, alpha: 1), CGColor(red: 0, green: 0, blue: 0, alpha: 0)] as CFArray
+        guard let gradient = CGGradient(colorsSpace: space, colors: colors, locations: [0, 1]) else { return nil }
+        let top = CGPoint(x: 0, y: size.height)
+        context.drawLinearGradient(gradient, start: flipped ? .zero : top, end: flipped ? top : .zero, options: [])
         return context.makeImage()
+    }
+
+    private static func isBoolProperty(_ name: String, of object: NSObject) -> Bool {
+        guard let property = class_getProperty(type(of: object), name),
+              let attributes = property_getAttributes(property) else { return false }
+        return String(cString: attributes).hasPrefix("TB")
     }
 }
