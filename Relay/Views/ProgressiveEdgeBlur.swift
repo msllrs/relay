@@ -18,16 +18,21 @@ extension View {
     }
 }
 
+/// Sits over the panel's glass as Lilt's `HeaderBackdrop` sits over its own: a window-server
+/// backdrop blurring the content and the glass beneath it, clipped to the panel's corners where
+/// it reaches into one (a behind-window layer ignores the window's corner clip).
 private struct ProgressiveEdgeBlurModifier: ViewModifier {
     let top: Bool
     let bottom: Bool
     let topHeight: CGFloat
     let bottomHeight: CGFloat
 
-    /// Lilt's header blur values (SurfaceDefaults.json `headerBlur`).
-    private static let radius = 24.0
-    private static let saturation = 1.0
-    private static let brightness = 0.0
+    /// The panel this is in (nil outside it): its size and corner.
+    @Environment(\.panelShape) private var panel
+    /// Each band's frame in the panel's coordinates.
+    @State private var topBand: CGRect = .zero
+    @State private var bottomBand: CGRect = .zero
+
     /// Share of the band held at full strength before the fade begins.
     private static let fadeStart = 0.3
     private static let animation = Animation.easeOut(duration: 0.12)
@@ -35,8 +40,8 @@ private struct ProgressiveEdgeBlurModifier: ViewModifier {
     func body(content: Content) -> some View {
         if ProgressiveBlurBackdrop.isAvailable {
             content
-                .overlay(alignment: .top) { edge(visible: top, height: topHeight, flipped: false) }
-                .overlay(alignment: .bottom) { edge(visible: bottom, height: bottomHeight, flipped: true) }
+                .overlay(alignment: .top) { edge(visible: top, height: topHeight, flipped: false, band: $topBand) }
+                .overlay(alignment: .bottom) { edge(visible: bottom, height: bottomHeight, flipped: true, band: $bottomBand) }
         } else {
             content.mask {
                 VStack(spacing: 0) {
@@ -52,17 +57,32 @@ private struct ProgressiveEdgeBlurModifier: ViewModifier {
         }
     }
 
-    private func edge(visible: Bool, height: CGFloat, flipped: Bool) -> some View {
-        ProgressiveBlurBackdrop(
-            radius: Self.radius,
-            saturation: Self.saturation,
-            brightness: Self.brightness,
+    private func edge(visible: Bool, height: CGFloat, flipped: Bool, band: Binding<CGRect>) -> some View {
+        let frame = band.wrappedValue
+        let clip = panelClip(for: frame)
+        return ProgressiveBlurBackdrop(
+            radius: PanelStyle.EdgeBlur.radius,
+            saturation: PanelStyle.EdgeBlur.saturation,
+            brightness: PanelStyle.EdgeBlur.brightness,
             fadeStart: Self.fadeStart,
-            flipped: flipped
+            flipped: flipped,
+            cornerRadius: clip?.radius ?? 0,
+            panelRect: clip?.rect
         )
         .frame(height: height)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(PanelShape.coordinateSpace)) } action: { band.wrappedValue = $0 }
         .opacity(visible ? 1 : 0)
         .animation(Self.animation, value: visible)
         .allowsHitTesting(false)
+    }
+
+    /// The panel's rect in the band's coordinates and its corner radius, when the band reaches
+    /// into one of the panel's corners. Elsewhere the band's sides are the panel's straight
+    /// edges and there is nothing to round.
+    private func panelClip(for band: CGRect) -> (rect: CGRect, radius: CGFloat)? {
+        guard let panel, panel.size.height > 0, band.height > 0 else { return nil }
+        let r = panel.cornerRadius
+        guard band.minY < r || band.maxY > panel.size.height - r else { return nil }
+        return (CGRect(origin: CGPoint(x: -band.minX, y: -band.minY), size: panel.size), r)
     }
 }

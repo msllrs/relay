@@ -22,6 +22,10 @@ struct ProgressiveBlurBackdrop: NSViewRepresentable {
     /// Radius of the panel corners on the edge the effect sits against, so the layer is clipped
     /// to the panel shape itself rather than trusting a clip further up the view tree.
     var cornerRadius: CGFloat = 0
+    /// The panel's rect in this view's coordinates (top-left origin). When set, the layer is
+    /// clipped to the panel's rounded rect at `cornerRadius` wherever the two overlap, for an
+    /// effect that doesn't sit flush against a panel edge; nil rounds the effect's own corners.
+    var panelRect: CGRect? = nil
     /// Render in-process from the layers beneath, so nothing behind the window is sampled.
     var ownContentOnly: Bool = false
 
@@ -36,6 +40,7 @@ struct ProgressiveBlurBackdrop: NSViewRepresentable {
     func updateNSView(_ view: BackdropHostView, context: Context) {
         view.rampFlipped = flipped
         view.cornerRadius = cornerRadius
+        view.panelRect = panelRect
         view.ownContentOnly = ownContentOnly
         view.configure(radius: radius, saturation: saturation, brightness: brightness, fadeStart: fadeStart)
     }
@@ -104,6 +109,10 @@ final class BackdropHostView: NSView {
     var cornerRadius: CGFloat = 0 {
         didSet { if cornerRadius != oldValue { needsLayout = true } }
     }
+    /// See `ProgressiveBlurBackdrop.panelRect`.
+    var panelRect: CGRect? {
+        didSet { if panelRect != oldValue { needsLayout = true } }
+    }
     private var fadeStart: CGFloat = 1
     /// Whether the window server composites the backdrop (and so samples the windows behind
     /// this non-opaque panel too) or the layer is rendered here from Lilt's own content only.
@@ -132,7 +141,11 @@ final class BackdropHostView: NSView {
         // the top corners are the max-y ones).
         let viewRect = container.bounds
         let r = cornerRadius
-        if r > 0 {
+        if r > 0, let panel = panelRect {
+            // The panel's shape where it crosses this layer (layer coordinates are y up).
+            let rect = CGRect(x: panel.minX, y: viewRect.height - panel.maxY, width: panel.width, height: panel.height)
+            clip.path = RoundedRectangle(cornerRadius: r, style: .continuous).path(in: rect).cgPath
+        } else if r > 0 {
             let shape = UnevenRoundedRectangle(
                 topLeadingRadius: rampFlipped ? r : 0, bottomLeadingRadius: rampFlipped ? 0 : r,
                 bottomTrailingRadius: rampFlipped ? 0 : r, topTrailingRadius: rampFlipped ? r : 0,
