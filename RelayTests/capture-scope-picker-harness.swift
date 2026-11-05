@@ -22,6 +22,7 @@ struct CaptureRow: View {
         HStack(spacing: 4) {
             Text("Capture")
                 .font(.system(size: 12))
+                .fixedSize()
                 .background(GeometryReader { geo in
                     Color.clear.onAppear { measuredLabel = geo.size }
                 })

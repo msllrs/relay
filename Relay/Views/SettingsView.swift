@@ -497,8 +497,11 @@ private struct SettingsRow<Content: View>: View {
 
     var body: some View {
         HStack(spacing: 4) {
+            // Fixed size so a wide control can't squeeze the label into a
+            // wrapping column; the control (menus, the spacer) yields instead.
             Text(label)
                 .font(.system(size: 12))
+                .fixedSize()
             if let help {
                 Image(systemName: "info.circle")
                     .font(.system(size: 10))
