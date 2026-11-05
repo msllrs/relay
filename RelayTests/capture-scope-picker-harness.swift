@@ -38,6 +38,7 @@ struct CaptureRow: View {
 }
 
 nonisolated(unsafe) var measuredLabel: CGSize = .zero
+nonisolated(unsafe) var naturalLabel: CGSize = .zero
 
 @main
 struct Harness {
@@ -50,7 +51,23 @@ struct Harness {
                 if !ok { failures += 1 }
             }
 
-            let natural = NSHostingView(rootView: Text("Capture").font(.system(size: 12)).fixedSize()).fittingSize
+            // Measure the unconstrained label the same way as the row's label
+            // (GeometryReader, laid out in a window). fittingSize rounds up to
+            // whole points, so a 45.5pt label would never reach its 46pt
+            // fittingSize even with nothing squeezing it.
+            let naturalHost = NSHostingView(rootView: Text("Capture")
+                .font(.system(size: 12))
+                .fixedSize()
+                .background(GeometryReader { geo in
+                    Color.clear.onAppear { naturalLabel = geo.size }
+                }))
+            let naturalWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: rowWidth, height: 40),
+                                         styleMask: .borderless, backing: .buffered, defer: false)
+            naturalWindow.contentView = naturalHost
+            naturalHost.frame = NSRect(x: 0, y: 0, width: rowWidth, height: 40)
+            naturalHost.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+            let natural = naturalLabel
 
             let host = NSHostingView(rootView: CaptureRow())
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: rowWidth, height: 40),
