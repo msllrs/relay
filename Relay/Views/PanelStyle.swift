@@ -46,11 +46,16 @@ enum PanelStyle {
         static let middleLocation: Double = 0.45
     }
 
-    /// The blur at the scroll edges (Lilt's glass `headerBlur`). A saturation of 1 blurs what is
-    /// there and amplifies nothing.
+    /// The blur behind the bars content scrolls under (Lilt's glass `headerBlur`). A saturation
+    /// of 1 blurs what is there and amplifies nothing.
     enum EdgeBlur {
-        /// Blur radius in points at the edge itself.
+        /// Blur radius in points under the bar.
         static let radius: Double = 24
+        /// How far past the bar the blur reaches before it has faded to nothing.
+        static let reach: CGFloat = 32
+        /// Points of content scrolled under a bar over which its blur comes in (Lilt's
+        /// `backdropVisibility(forScrollOffset:distance:)` default).
+        static let fadeInDistance: CGFloat = 24
         static let saturation: Double = 1
         /// Brightness shift of what shows through (-1...1).
         static let brightness: Double = 0
