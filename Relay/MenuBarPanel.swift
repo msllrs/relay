@@ -103,8 +103,41 @@ extension EnvironmentValues {
 @MainActor
 final class PanelGeometry: ObservableObject {
     @Published var shape = PanelShape(size: .zero, cornerRadius: PanelStyle.cornerRadius, hasGlassRim: false)
-    /// The content's ideal height changed; the window follows it.
-    var onContentHeightChange: (() -> Void)?
+    /// The content's ideal height changed: layout's final value, reported once per change.
+    var onContentHeightChange: ((CGFloat) -> Void)?
+    /// The content's height as SwiftUI draws it this frame: every step of an animated change,
+    /// or the new height at once for an unanimated one. Called while SwiftUI lays out the frame.
+    var onPresentedHeightChange: ((CGFloat) -> Void)?
+}
+
+/// Reports the height SwiftUI gives it on every frame. A platform view behind the content: SwiftUI
+/// animates a platform view's frame step by step with the content around it, under whatever
+/// animation the change carries, which no SwiftUI geometry reader reports (they give layout's
+/// final value).
+private struct PresentedHeightProbe: NSViewRepresentable {
+    let geometry: PanelGeometry
+
+    func makeNSView(context: Context) -> ProbeView {
+        let view = ProbeView()
+        view.geometry = geometry
+        return view
+    }
+
+    func updateNSView(_ nsView: ProbeView, context: Context) {
+        nsView.geometry = geometry
+    }
+
+    final class ProbeView: NSView {
+        weak var geometry: PanelGeometry?
+
+        override func setFrameSize(_ newSize: NSSize) {
+            let changed = newSize.height != frame.height
+            super.setFrameSize(newSize)
+            if changed { geometry?.onPresentedHeightChange?(newSize.height) }
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
 }
 
 /// The content's root: its ideal height (which the window follows), held to the top of the
@@ -117,10 +150,12 @@ struct MenuBarPanelRoot<Content: View>: View {
         let shape = geometry.shape
         content
             .fixedSize(horizontal: false, vertical: true)
-            // Layout's final value, not the animation's frames: the window runs its own move.
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in
-                geometry.onContentHeightChange?()
+            // Layout's final value: where the window is headed.
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                geometry.onContentHeightChange?(height)
             }
+            // Each frame of the way there, as drawn: what the window follows while SwiftUI animates.
+            .background(PresentedHeightProbe(geometry: geometry))
             // Keeps the content clickable where only glass is behind it. Inset by a point so its
             // antialiased edge never shows beyond the glass.
             .background {
@@ -149,7 +184,7 @@ final class MenuBarPanelController: NSObject {
     }
 
     let panel: MenuBarPanel
-    private let container = NSView()
+    private let container = PanelContentView()
     private let surface: PanelSurfaceView
     private let hosting: NSHostingView<MenuBarPanelRoot<AnyView>>
     private let geometry: PanelGeometry
@@ -167,6 +202,13 @@ final class MenuBarPanelController: NSObject {
     /// Set while the panel is opening: the first measurements land at once, not animated.
     private var isOpening = false
     private var resizeScheduled = false
+
+    /// The content's height as last drawn, and its final height in layout.
+    private var presentedHeight: CGFloat = 0
+    private var layoutHeight: CGFloat = 0
+    /// Set while the window follows SwiftUI's own animation of the content, frame by frame.
+    private var isFollowing = false
+    private var settleScheduled = false
 
     private var link: CADisplayLink?
     private var resizeFrom = NSRect.zero
@@ -194,12 +236,17 @@ final class MenuBarPanelController: NSObject {
         hosting.sizingOptions = [.intrinsicContentSize]
         // The hidden title bar still counts as a safe area; the content fills the whole window.
         hosting.safeAreaRegions = []
-        geometry.onContentHeightChange = { [weak self] in self?.scheduleResize() }
+        geometry.onContentHeightChange = { [weak self] height in
+            self?.layoutHeight = height
+            self?.scheduleResize()
+        }
+        geometry.onPresentedHeightChange = { [weak self] height in self?.contentPresented(height: height) }
 
         container.frame = NSRect(origin: .zero, size: panel.frame.size)
         surface.frame = container.bounds
-        surface.autoresizingMask = [.width, .height]
         container.addSubview(surface)
+        container.surface = surface
+        container.topPinned = hosting
         panel.contentView = container
 
         geometry.shape = PanelShape(size: panel.frame.size, cornerRadius: radius, hasGlassRim: surface.isGlass)
@@ -232,6 +279,7 @@ final class MenuBarPanelController: NSObject {
     func close(_ reason: CloseReason) {
         guard isShown else { return }
         stopResize()
+        isFollowing = false
         removeDismissal()
         panel.orderOut(nil)
         detachContent()
@@ -292,6 +340,10 @@ final class MenuBarPanelController: NSObject {
     }
 
     /// Coalesces the content's size changes into one resize, outside SwiftUI's update.
+    ///
+    /// By then SwiftUI has drawn the change's first frame or is about to: an unanimated change
+    /// has already been drawn at its new height, an animated one not yet (its first step lands a
+    /// frame or two later), and `contentPresented(height:)` takes the window along with it.
     private func scheduleResize() {
         guard !resizeScheduled else { return }
         resizeScheduled = true
@@ -299,7 +351,50 @@ final class MenuBarPanelController: NSObject {
             guard let self else { return }
             self.resizeScheduled = false
             guard self.isShown else { return }
+            let height = self.contentHeight
+            if !self.isOpening, abs(self.presentedHeight - height) > 0.5 {
+                // An animation is under way or about to start: make room for the content and
+                // let its frames drive the window. Should none come, ease there anyway.
+                self.stopResize()
+                self.pinHosting(height: max(height, self.panel.frame.height, self.presentedHeight))
+                DispatchQueue.main.asyncAfter(deadline: .now() + PanelStyle.animationStartGrace) { [weak self] in
+                    guard let self, self.isShown, !self.isFollowing else { return }
+                    self.resize(animated: true)
+                }
+                return
+            }
             self.resize(animated: !self.isOpening)
+        }
+    }
+
+    /// The content was drawn at `height` this frame. Partway to its layout height, SwiftUI is
+    /// animating it: the window takes the same height in the same frame, so the two move as one
+    /// surface on the content's own curve, whichever it is (the page morph's ease, a spring, a
+    /// shorter ease). Arrived, the window lands with it.
+    private func contentPresented(height: CGFloat) {
+        presentedHeight = height
+        guard isShown, !isOpening else { return }
+        let animating = abs(height - layoutHeight) > 0.5
+        guard animating || isFollowing else { return }
+        isFollowing = animating
+        stopResize()
+        // Landed: on layout's height, not the last step's (a spring's tail ends a hair off it).
+        let target = targetFrame(contentHeight: animating ? height : layoutHeight)
+        if panel.frame != target { panel.setFrame(target, display: false) }
+        if !animating { scheduleSettle() }
+    }
+
+    /// Re-pins the content and tells it the window's shape once a followed animation has landed,
+    /// outside the layout pass that reported it.
+    private func scheduleSettle() {
+        guard !settleScheduled else { return }
+        settleScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.settleScheduled = false
+            guard self.isShown, !self.isFollowing, self.link == nil else { return }
+            self.pinHosting(height: self.contentHeight)
+            self.settle()
         }
     }
 
@@ -307,6 +402,7 @@ final class MenuBarPanelController: NSObject {
     /// and the panel grows or shrinks downward.
     private func resize(animated: Bool) {
         let height = contentHeight
+        layoutHeight = height
         let target = targetFrame(contentHeight: height)
         let current = panel.frame
         // Already on its way there: a repeated report of the same size mustn't restart the move.
@@ -368,7 +464,6 @@ final class MenuBarPanelController: NSObject {
     /// resizes beneath it.
     private func pinHosting(height: CGFloat) {
         let bounds = container.bounds
-        hosting.autoresizingMask = [.width, .minYMargin]
         hosting.frame = NSRect(x: 0, y: bounds.height - height, width: bounds.width, height: height)
     }
 
@@ -384,5 +479,35 @@ final class MenuBarPanelController: NSObject {
         }
         let visible = (screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? panel.frame
         return MenuBarPanelPlacement.frame(contentHeight: contentHeight, anchor: anchor, visibleFrame: visible, metrics: Self.metrics)
+    }
+}
+
+/// The panel's content view: the surface filling the window and the hosting view along its top,
+/// kept there by hand rather than by autoresizing.
+///
+/// A resize that follows the content arrives while SwiftUI lays the hosting view out, inside the
+/// window's layout pass, and the window's layout engine then replays the size change on the content
+/// view on top of the one already made (each step of a grow landing it a step taller than the
+/// window). So the window's frame decides this view's size, whatever it is handed, and its
+/// subviews are placed from its bounds rather than moved by the change.
+@MainActor
+final class PanelContentView: NSView {
+    weak var surface: NSView?
+    /// Kept at its own height along the top: the content, which the window reveals as it grows
+    /// and covers as it shrinks.
+    weak var topPinned: NSView?
+
+    override func setFrameSize(_ newSize: NSSize) {
+        var size = newSize
+        if let window { size = window.contentRect(forFrameRect: window.frame).size }
+        super.setFrameSize(size)
+    }
+
+    override func resizeSubviews(withOldSize oldSize: NSSize) {
+        surface?.frame = bounds
+        if let topPinned, topPinned.superview === self {
+            let height = topPinned.frame.height
+            topPinned.frame = NSRect(x: 0, y: bounds.height - height, width: bounds.width, height: height)
+        }
     }
 }

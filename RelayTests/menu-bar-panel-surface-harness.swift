@@ -56,7 +56,7 @@ struct Harness {
         hosting.sizingOptions = [.intrinsicContentSize]
         hosting.safeAreaRegions = []
         var reports = 0
-        geometry.onContentHeightChange = { reports += 1 }
+        geometry.onContentHeightChange = { _ in reports += 1 }
         let container = NSView(frame: NSRect(x: 0, y: 0, width: PanelStyle.width, height: 600))
         panel.contentView = container
         panel.setFrame(NSRect(x: -10_000, y: -10_000, width: PanelStyle.width, height: 600), display: false)
