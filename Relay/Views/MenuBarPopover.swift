@@ -62,12 +62,6 @@ struct MenuBarPopover: View {
 
 // MARK: - Main Page
 
-private struct ScrollEdgeState: Equatable {
-    var pinnedToBottom: Bool
-    var canScrollUp: Bool
-    var canScrollDown: Bool
-}
-
 private struct MainPage: View {
     @EnvironmentObject var appState: AppState
     @Binding var showSettings: Bool
@@ -75,8 +69,6 @@ private struct MainPage: View {
     /// The engine error the banner already showed and timed out; a repeat of
     /// the same message stays hidden until a different error arrives.
     @State private var dismissedEngineError: String?
-    @State private var canScrollUp = false
-    @State private var canScrollDown = false
 
     private var hasContent: Bool {
         !appState.displayTranscription.isEmpty || appState.stack.hasNonVoiceItems
@@ -88,17 +80,19 @@ private struct MainPage: View {
             && appState.voiceManager.partialTranscription.isEmpty
     }
 
-    /// Cap the scroll area so long transcriptions don't push the popover off screen.
-    /// Reserve ~200pt for the header, pill, and footer chrome.
+    /// Cap the scroll area (between the bars) so long transcriptions don't push the popover off
+    /// screen. Reserve ~200pt for the header, pill, and footer chrome.
     private var maxScrollHeight: CGFloat {
         let screenHeight = NSScreen.main?.visibleFrame.height ?? 800
         return screenHeight * 0.85 - 200
     }
 
-    var body: some View {
+    /// The header, the prompt pill and what reports under it (an engine error, the processing
+    /// indicator): the bar at the top of the page.
+    private var topBar: some View {
         let hasContent = hasContent
 
-        VStack(spacing: 0) {
+        return VStack(spacing: 0) {
             // Header — hides when recording to give more room to transcription
             HStack {
                 HStack(spacing: 6) {
@@ -208,64 +202,61 @@ private struct MainPage: View {
                 .padding(.bottom, 16)
                 .transition(.opacity)
             }
+        }
+    }
 
-            // Transcription text with inline chips (scrollable when popover hits max height)
-            if !appState.displayTranscription.isEmpty || appState.stack.hasNonVoiceItems {
-                ScrollViewReader { proxy in
-                    ScrollView(.vertical, showsIndicators: false) {
-                        TranscriptionTextView(
-                            text: appState.displayTranscription,
-                            items: appState.stack.items,
-                            isRecording: appState.isRecording,
-                            onRemoveRef: { appState.removeRef($0) }
-                        )
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, hasContent ? 0 : 16)
-                        .id("transcription-bottom")
-                    }
-                    .onScrollGeometryChange(for: ScrollEdgeState.self) { geo in
-                        let overflow = geo.contentSize.height - geo.contentOffset.y - geo.containerSize.height
-                        return ScrollEdgeState(
-                            pinnedToBottom: overflow < 30,
-                            canScrollUp: geo.contentOffset.y > 5,
-                            canScrollDown: overflow > 5
-                        )
-                    } action: { _, state in
-                        pinnedToBottom = state.pinnedToBottom
-                        canScrollUp = state.canScrollUp
-                        canScrollDown = state.canScrollDown
-                    }
-                    .onChange(of: appState.displayTranscription) { _, _ in
-                        if appState.isRecording && pinnedToBottom {
-                            proxy.scrollTo("transcription-bottom", anchor: .bottom)
+    var body: some View {
+        let hasContent = hasContent
+
+        // The transcription fills the page and scrolls under the header, pill and footer, which
+        // float over it as see-through bars with the blur behind them (see `panelScrollBars`).
+        // Sized to content up to the cap, so the panel's height morph keeps working; with
+        // nothing to show, the scroller is empty and the page is just its bars.
+        ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: false) {
+                // Transcription text with inline chips (scrollable when popover hits max height)
+                if hasContent {
+                    TranscriptionTextView(
+                        text: appState.displayTranscription,
+                        items: appState.stack.items,
+                        isRecording: appState.isRecording,
+                        onRemoveRef: { appState.removeRef($0) }
+                    )
+                    .padding(.horizontal, 16)
+                    .padding(.top, 16)
+                    .id("transcription-bottom")
+                    .transition(.opacity.combined(with: .blurReplace(.downUp)))
+                }
+            }
+            .onScrollGeometryChange(for: Bool.self) { geo in
+                // Points left below the visible area; the offset counts the top bar's inset.
+                let remaining = geo.contentSize.height - geo.containerSize.height - (geo.contentOffset.y + geo.contentInsets.top)
+                return remaining < 30
+            } action: { _, pinned in
+                pinnedToBottom = pinned
+            }
+            .onChange(of: appState.displayTranscription) { _, _ in
+                if appState.isRecording && pinnedToBottom {
+                    proxy.scrollTo("transcription-bottom", anchor: .bottom)
+                }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .panelScrollBars(maxContentHeight: maxScrollHeight) {
+                topBar
+            } bottom: {
+                // Footer: divider + action buttons
+                FooterView(
+                    hasContent: hasContent,
+                    showCopiedConfirmation: appState.showCopiedConfirmation,
+                    onCopy: { appState.copyPromptToClipboard() },
+                    onClear: {
+                        withAnimation(.easeInOut(duration: 0.25)) {
+                            appState.clearAll()
                         }
                     }
-                    .progressiveEdgeBlur(
-                        top: canScrollUp,
-                        bottom: canScrollDown,
-                        topHeight: 24,
-                        bottomHeight: 24
-                    )
-                }
-                .padding(.top, 16)
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(maxHeight: maxScrollHeight)
+                )
                 .fixedSize(horizontal: false, vertical: true)
-                .transition(.opacity.combined(with: .blurReplace(.downUp)))
             }
-
-            // Footer: divider + action buttons
-            FooterView(
-                hasContent: hasContent,
-                showCopiedConfirmation: appState.showCopiedConfirmation,
-                onCopy: { appState.copyPromptToClipboard() },
-                onClear: {
-                    withAnimation(.easeInOut(duration: 0.25)) {
-                        appState.clearAll()
-                    }
-                }
-            )
-            .fixedSize(horizontal: false, vertical: true)
         }
         .animation(.easeInOut(duration: 0.25), value: hasContent)
         .background(PopoverKeyHandler(actions: {
