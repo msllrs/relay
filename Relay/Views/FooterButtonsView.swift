@@ -69,18 +69,16 @@ struct FooterButtonsView: View {
                     .opacity(collapsed ? 0 : 1)
                     .blur(radius: collapsed ? 4 : 0)
                     .frame(maxWidth: .infinity)
-                    .frame(height: 36)
+                    .frame(height: PanelStyle.ControlGlass.height)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .frame(width: collapsed ? 0 : nil)
             .frame(maxWidth: collapsed ? 0 : .infinity)
-            .background(
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(Color.primary.opacity(clearHovered ? 0.14 : 0.1))
-                    .opacity(collapsed ? 0 : 1)
-            )
+            // The label clipped as the button collapses, not the glass: its rim lies just outside.
             .clipped()
+            .controlGlass(isHighlighted: clearHovered)
+            .opacity(collapsed ? 0 : 1)
             .onHover { clearHovered = $0 }
             .allowsHitTesting(!collapsed)
 
@@ -109,14 +107,11 @@ struct FooterButtonsView: View {
                 .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(.primary.opacity(copyHovered ? 0.95 : 0.8))
                 .frame(maxWidth: .infinity)
-                .frame(height: 36)
+                .frame(height: PanelStyle.ControlGlass.height)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .background(
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(collapsed ? Self.copiedColor.opacity(0.12) : Color.primary.opacity(copyHovered ? 0.14 : 0.1))
-            )
+            .controlGlass(isHighlighted: copyHovered && !collapsed, tint: collapsed ? Self.copiedColor : nil)
             .onHover { copyHovered = $0 }
         }
         .onChange(of: showCopied) { _, newValue in

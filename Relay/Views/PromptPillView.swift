@@ -46,11 +46,8 @@ struct PromptPillView: View {
         }
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity)
-        .frame(height: 36)
-        .background(
-            RoundedRectangle(cornerRadius: 10)
-                .fill(Color.primary.opacity((isRecording || isHovered) ? 0.1 : 0.07))
-        )
+        .frame(height: PanelStyle.ControlGlass.height)
+        .controlGlass(isHighlighted: isRecording || isHovered, quiet: true)
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
         .onTapGesture {
