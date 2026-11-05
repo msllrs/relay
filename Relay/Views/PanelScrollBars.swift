@@ -10,6 +10,10 @@ extension View {
     ///
     /// Sized to the content (bars included) up to `maxContentHeight` of scroll area between the
     /// bars, and fixed at that ideal height, so the panel's height morph keeps following the page.
+    ///
+    /// Each bar has to be a view with a size of its own (`Color.clear.frame(height: 0)` for none,
+    /// not `EmptyView`): modifiers on an `EmptyView` measure the backdrop behind it instead, which
+    /// is sized from that measurement and grows without end.
     func panelScrollBars<Top: View, Bottom: View>(
         maxContentHeight: CGFloat,
         @ViewBuilder top: () -> Top,
