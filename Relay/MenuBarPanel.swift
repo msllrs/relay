@@ -270,6 +270,7 @@ final class MenuBarPanelController: NSObject {
         attachContent()
         resize(animated: false)
         panel.orderFrontRegardless()
+        activateAndMakeKey()
         installDismissal()
         onDidShow?()
         // Measurements still arriving from the attach settle without animating.
@@ -284,6 +285,24 @@ final class MenuBarPanelController: NSObject {
         panel.orderOut(nil)
         detachContent()
         onDidClose?(reason)
+    }
+
+    /// Makes Relay active and the panel key, as showing the popover did.
+    ///
+    /// Activates after the panel is ordered in (macOS only activates an app with a window on
+    /// screen), and activates for real before making the panel key: a background app that makes
+    /// its window key without being active is flagged as a "key thief" by the WindowServer, which
+    /// then defers HID event delivery (clicks on the status item lag ~1s or get dropped).
+    ///
+    /// Forced, not the cooperative `activate()`: a status item's click reaches Relay as an action
+    /// from MenuBarAgent, which hosts the item, rather than as input of Relay's own, so a
+    /// cooperative request has nothing to grant it and is dropped without a word, and the panel
+    /// opened neither key nor active. The popover got away with that because AppKit makes a
+    /// popover's window key over another app (a key thief, as it happens); a plain window it never
+    /// does. Deprecated, but the click is the user asking for Relay.
+    private func activateAndMakeKey() {
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKey()
     }
 
     /// The content leaves the window while it's closed, as a popover's does: views see

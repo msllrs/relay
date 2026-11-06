@@ -205,14 +205,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func showPanel() {
         guard let button = statusItem.button else { return }
+        // Activates Relay and makes the panel key itself, as the popover did.
         panel.show(below: button)
-        // Activate after showing (the app needs a window for macOS to grant
-        // cooperative activation): a background app that makeKey()s its
-        // panel window without being active is flagged as a "key thief" by
-        // the WindowServer, which then defers HID event delivery — clicks on
-        // the status item lag ~1s or get dropped.
-        NSApp.activate()
-        panel.panel.makeKey()
     }
 
     // MARK: - Panel show/close (what the NSPopoverDelegate callbacks did)

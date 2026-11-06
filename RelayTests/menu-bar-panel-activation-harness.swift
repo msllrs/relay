@@ -61,11 +61,8 @@ struct HarnessContent: View {
     init(box: FieldBox) { controller = MenuBarPanelController(content: HarnessContent(box: box)) }
     var window: NSWindow? { controller.panel }
     var isShown: Bool { controller.isShown }
-    func show(below button: NSStatusBarButton) {
-        controller.show(below: button)
-        NSApp.activate()
-        controller.panel.makeKey()
-    }
+    /// All RelayApp.showPanel() does.
+    func show(below button: NSStatusBarButton) { controller.show(below: button) }
     func close() { controller.close(.requested) }
 }
 
