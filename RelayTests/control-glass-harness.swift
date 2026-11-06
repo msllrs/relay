@@ -22,6 +22,9 @@
 //     `primary` fill lifts the glass under it; Lilt's clear glass over it doesn't);
 // (b) it has a rim: along its sides a line unlike both its inside and the panel outside it, at
 //     least 0.05 stronger than any the flat twin shows (a flat fill is even to its edge).
+// Drawn in dark appearance: in light the glass takes a shade (`PanelStyle.ControlGlass.lightShade`)
+// that darkens it about as much as the flat fill does, so (a) can't tell them apart there; light
+// mode is control-glass-appearance-harness's.
 // Skipped (passes) under Reduce Transparency or before macOS 26, where the controls keep the flat
 // fill by design.
 
@@ -204,7 +207,9 @@ struct Harness {
             exit(0)
         }
 
+        NSApp.appearance = NSAppearance(named: .darkAqua)
         let controller = MenuBarPanelController(content: Controls())
+        controller.panel.appearance = NSAppearance(named: .darkAqua)
         let button = NSStatusBarButton(frame: .zero)
         controller.show(below: button)
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
