@@ -2,7 +2,8 @@ import SwiftUI
 
 /// The surface of the panel's controls (the record pill, Clear Stack, Copy Prompt): Lilt's
 /// header-control glass (Lilt/Views/Components/GlassSurface.swift, `HeaderControlSurface` in its
-/// default `.clear` mode), values from `PanelStyle.ControlGlass`.
+/// default `.clear` mode), values from `PanelStyle.ControlGlass`. In light mode the glass takes a
+/// faint shade, so over the panel's light glass it doesn't blow out to white (see `lightShade`).
 ///
 /// Without SwiftUI's glass (before macOS 26), or with Reduce Transparency on, the control keeps
 /// the flat fill it had, as Lilt falls back to its flat mode.
@@ -40,7 +41,10 @@ struct ControlGlass<S: InsettableShape>: ViewModifier {
         typealias Token = PanelStyle.ControlGlass
         // Neutral for the scheme: what the glass tint and the backing calm the glass with.
         let neutral: Color = colorScheme == .dark ? .black : .white
-        let tint = tint.map { $0.opacity(Token.tintOpacity) } ?? (Token.neutralTint > 0 ? neutral.opacity(Token.neutralTint) : nil)
+        // At rest: the scheme's shade (light mode), else Lilt's neutral tint.
+        let shade = Token.shade(for: colorScheme)
+        let resting: Color? = shade > 0 ? .black.opacity(shade) : (Token.neutralTint > 0 ? neutral.opacity(Token.neutralTint) : nil)
+        let tint = tint.map { $0.opacity(Token.tintOpacity) } ?? resting
         let base: Glass = Token.clearBase ? .clear : .regular
         return content
             // On the glass, under the label.

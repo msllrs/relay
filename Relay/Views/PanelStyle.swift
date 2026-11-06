@@ -84,6 +84,17 @@ enum PanelStyle {
         static let interactive = true
         /// A neutral tint fed into the glass where no state colours it (Lilt's `glassTint`: none).
         static let neutralTint: Double = 0
+        /// Black fed into the glass where no state colours it, by appearance; where set, it stands
+        /// in for `neutralTint`. Lilt's controls sit over album art; Relay's sit over the panel's
+        /// own glass, which in light mode is near white, and clear glass over that lifts to full
+        /// white: an opaque slab, its lit rim (white too) lost against it. The shade keeps the
+        /// glass under white, so it reads as it does in dark mode: a step apart from the panel,
+        /// the system's bevel catching light along its top. Dark mode needs none; there the
+        /// glass lifts off a dark panel without clipping.
+        static let lightShade: Double = 0.1
+        static let darkShade: Double = 0
+
+        static func shade(for scheme: ColorScheme) -> Double { scheme == .dark ? darkShade : lightShade }
         /// A neutral fill behind the glass (Lilt's `backing`: none).
         static let backing: Double = 0
         /// Lilt's lit hairline over the system's own edge: off, at this strength when on.
