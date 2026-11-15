@@ -400,7 +400,10 @@ private final class KeyHandlerNSView: NSView {
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 guard let self else { return event }
                 if event.modifierFlags.contains(.command) {
-                    if let action = self.actions[Int(event.keyCode)] {
+                    let textClaims = MainActor.assumeIsolated {
+                        PopoverKeyGuard.textClaims(keyCode: Int(event.keyCode), firstResponder: event.window?.firstResponder)
+                    }
+                    if !textClaims, let action = self.actions[Int(event.keyCode)] {
                         MainActor.assumeIsolated { action() }
                         return nil
                     }
