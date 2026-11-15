@@ -494,7 +494,9 @@ private struct SettingsToggle: View {
 
     var body: some View {
         SettingsRow(label, help: help) {
-            Toggle("", isOn: $isOn)
+            // Titled even though the row shows its own label: labelsHidden
+            // keeps the title as the switch's accessibility name.
+            Toggle(label, isOn: $isOn)
                 .toggleStyle(.switch)
                 .controlSize(.mini)
                 .labelsHidden()
@@ -532,7 +534,7 @@ private struct DictionaryEditor: View {
             case .remove:
                 ForEach($appState.wordRemovals) { $rule in
                     HStack(spacing: 6) {
-                        Toggle("", isOn: $rule.isEnabled)
+                        Toggle("Rule enabled", isOn: $rule.isEnabled)
                             .toggleStyle(.checkbox)
                             .labelsHidden()
                         TextField("word or regex", text: $rule.pattern)
@@ -547,7 +549,7 @@ private struct DictionaryEditor: View {
             case .replace:
                 ForEach($appState.wordRemappings) { $rule in
                     HStack(spacing: 6) {
-                        Toggle("", isOn: $rule.isEnabled)
+                        Toggle("Rule enabled", isOn: $rule.isEnabled)
                             .toggleStyle(.checkbox)
                             .labelsHidden()
                         TextField("match", text: $rule.match)
