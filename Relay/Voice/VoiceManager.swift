@@ -167,8 +167,12 @@ final class VoiceManager: ObservableObject {
                 return
             }
 
-            // Max mic volume after engine starts (so it doesn't interfere with audio session setup)
-            if UserDefaults.standard.object(forKey: "maxMicOnRecord") == nil || UserDefaults.standard.bool(forKey: "maxMicOnRecord") {
+            // Max mic volume after engine starts (so it doesn't interfere with audio session setup).
+            // A stop that landed during the start's awaits has already run the
+            // restore; maxing now would leave the mic at 100% and the next
+            // session would save 100% as the level to return to.
+            if self.isRecording,
+               UserDefaults.standard.object(forKey: "maxMicOnRecord") == nil || UserDefaults.standard.bool(forKey: "maxMicOnRecord") {
                 // Pin the restore to a concrete device: saved against "the
                 // default", a device switch mid-recording would restore the
                 // old mic's level onto the new one and leave the old at 100%.
