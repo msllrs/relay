@@ -132,5 +132,15 @@ expectLive("live resolves completed correction",
            "Change the padding to 20 pixels, scratch that, 8 pixels",
            "Change the padding to 8 pixels")
 
+// "start again" in ordinary speech is not a restart cue; only "let me /
+// let's start again" is. Bare "start over" stays a cue (README advertises it).
+expect("plain start-again is not a restart",
+       "Deploy finished, the server will start again after the migration, then check logs.",
+       "Deploy finished, the server will start again after the migration, then check logs.")
+
+expect("let's start again still restarts",
+       "Rename the file to config. Let's start again. Rename it to settings.",
+       "Rename it to settings.")
+
 print(failures == 0 ? "\nAll tests passed" : "\n\(failures) failure(s)")
 exit(failures == 0 ? 0 : 1)

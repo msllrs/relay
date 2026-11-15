@@ -48,7 +48,10 @@ enum SelfCorrectionResolver {
     private static let cuePrefix = #"(?:(?:oh|okay|ok|ah|uh+|um+|er|hmm+|no|wait|yeah|nah|sorry|actually)[,!]?\s+){0,2}"#
 
     private static let restartBodies = [
-        #"(?:let\s+me\s+|let'?s\s+|lemme\s+)?start\s+(?:over|again)"#,
+        // "start again" is ordinary speech ("the server will start again");
+        // only a speaker addressing themselves restarts with it.
+        #"(?:let\s+me\s+|let'?s\s+|lemme\s+)?start\s+over"#,
+        #"(?:let\s+me\s+|let'?s\s+|lemme\s+)start\s+again"#,
         #"scratch\s+all\s+(?:of\s+)?th(?:at|is)"#,
         #"forget\s+(?:all\s+(?:of\s+)?th(?:at|is)|everything)"#,
         #"let\s+me\s+rephrase(?:\s+that)?"#,
