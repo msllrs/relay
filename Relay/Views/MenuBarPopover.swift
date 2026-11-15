@@ -301,6 +301,7 @@ private struct PinButton: View {
         }
         .buttonStyle(.plain)
         .help("Unpin popover")
+        .accessibilityLabel("Unpin popover")
     }
 }
 
@@ -317,6 +318,10 @@ struct SettingsGearButton: View {
 
     /// Whether the gear/icon should be visible (hidden while recording).
     private var visible: Bool { !isRecording }
+
+    private var title: String {
+        optionHeld ? "Quit Relay" : showSettings ? "Close Settings" : "Settings"
+    }
 
     var body: some View {
         Button {
@@ -363,7 +368,8 @@ struct SettingsGearButton: View {
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
         .opacity(isHovered ? 1 : 0.7)
-        .help(optionHeld ? "Quit Relay" : showSettings ? "Close Settings" : "Settings")
+        .help(title)
+        .accessibilityLabel(title)
     }
 }
 

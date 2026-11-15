@@ -18,6 +18,11 @@ struct PromptPillView: View {
                 .scaleEffect(isRecording ? 0.5 : 1)
                 .opacity(isRecording ? 0 : 1)
                 .blur(radius: isRecording ? 3 : 0)
+                // The pill starts recording from a tap gesture, not a Button —
+                // expose it as one so VoiceOver can find and press it.
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { onStart() }
+                .accessibilityHidden(isRecording)
 
             // Recording controls
             HStack(spacing: 10) {
@@ -32,6 +37,8 @@ struct PromptPillView: View {
                     }
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Stop recording")
+                .accessibilityHidden(!isRecording)
                 .scaleEffect(isRecording ? 1 : 0.5)
                 .opacity(isRecording ? 0.999 : 0)
                 .blur(radius: isRecording ? 0 : 3)

@@ -614,6 +614,7 @@ private struct DictionaryEditor: View {
                 .foregroundStyle(.secondary)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("Delete")
     }
 
     private func addButton(_ label: String, action: @escaping () -> Void) -> some View {
@@ -819,6 +820,7 @@ private struct ShortcutRecorderButton: View {
                 }
                 .buttonStyle(.plain)
                 .help("Reset to default (\(defaultShortcut.displayString))")
+                .accessibilityLabel("Reset to default")
                 .transition(.scale.combined(with: .opacity))
             }
 
