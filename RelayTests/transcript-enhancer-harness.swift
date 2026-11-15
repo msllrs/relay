@@ -46,6 +46,17 @@ expect("mid-text ref marker preserved",
        "check [ref:1] and fix it",
        "Check [ref:1] and fix it.")
 
+// A "new paragraph" → \n\n remapping runs before enhancement; collapsing
+// whitespace must not flatten the break it inserted.
+expect("paragraph break survives Clean",
+       "first point\n\nsecond point",
+       level: .clean,
+       "first point\n\nsecond point")
+
+expect("paragraph break survives Formatted",
+       "first point\n\nsecond point",
+       "First point\n\nsecond point.")
+
 if failures > 0 {
     print("\n\(failures) failure(s)")
     exit(1)

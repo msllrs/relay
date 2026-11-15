@@ -90,12 +90,13 @@ enum TranscriptEnhancer {
             .ignoresCase()
         working = working.replacing(alwaysRemovePattern, with: "")
 
-        // Collapse multiple spaces
-        let multiSpacePattern = /\s{2,}/
+        // Collapse multiple spaces — horizontal only, so a paragraph break
+        // inserted by a "new paragraph" dictionary rule survives.
+        let multiSpacePattern = /[ \t]{2,}/
         working = working.replacing(multiSpacePattern, with: " ")
 
         // Clean up space before punctuation that filler removal may leave
-        let spacePunctuationPattern = /\s+([,.])/
+        let spacePunctuationPattern = /[ \t]+([,.])/
         working = working.replacing(spacePunctuationPattern) { match in
             String(match.output.1)
         }
@@ -229,7 +230,7 @@ enum TranscriptEnhancer {
         }
 
         // Normalize space before punctuation
-        let spacePuncPattern = /\s+([.!?,])/
+        let spacePuncPattern = /[ \t]+([.!?,])/
         working = working.replacing(spacePuncPattern) { match in
             String(match.output.1)
         }
