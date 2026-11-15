@@ -101,6 +101,26 @@ final class ScreenshotWatcher {
         }
     }
 
+    /// A path an agent can retype. macOS puts a narrow no-break space before
+    /// AM/PM in screenshot names (a no-break space in some locales); agents
+    /// retype it as a plain space and Claude Code reports "File does not
+    /// exist". Such files are copied to a plain name; others keep their path.
+    nonisolated static func readableCopy(of url: URL) -> URL {
+        let name = url.lastPathComponent
+        guard name.unicodeScalars.contains(where: { $0.value > 0x7F && $0.properties.isWhitespace }) else {
+            return url
+        }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("relay-images", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let copy = dir.appendingPathComponent(UUID().uuidString).appendingPathExtension(url.pathExtension)
+        do {
+            try FileManager.default.copyItem(at: url, to: copy)
+            return copy
+        } catch {
+            return url
+        }
+    }
+
     private func handle(captures: [(path: String, created: Date?)]) {
         for capture in captures {
             guard !seenPaths.contains(capture.path) else { continue }
@@ -110,7 +130,7 @@ final class ScreenshotWatcher {
                 continue
             }
             seenPaths.insert(capture.path)
-            onScreenshot?(URL(fileURLWithPath: capture.path))
+            onScreenshot?(Self.readableCopy(of: URL(fileURLWithPath: capture.path)))
         }
     }
 }
