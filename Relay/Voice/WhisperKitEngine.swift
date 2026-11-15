@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreAudio
 import Foundation
+import Synchronization
 
 #if canImport(WhisperKit)
 import WhisperKit
@@ -16,7 +17,9 @@ final class WhisperKitEngine: SpeechEngine, @unchecked Sendable {
     #endif
     private var capture: (any AudioCaptureSource)?
     /// Accumulated 16 kHz mono float samples for transcription.
-    private var audioSamples: [Float] = []
+    /// Appended on the capture queue and read by the transcription loop —
+    /// an unguarded array reallocating mid-copy corrupts the heap.
+    private let audioSamples = Mutex<[Float]>([])
     private var isRecordingFlag = false
     private var transcriptionTask: Task<Void, Never>?
 
@@ -55,7 +58,8 @@ final class WhisperKitEngine: SpeechEngine, @unchecked Sendable {
         }
 
         // Warm-capture pre-roll: audio from just before the hotkey landed.
-        audioSamples = PreRollAudioService.shared.drainPreRoll()
+        let preRoll = PreRollAudioService.shared.drainPreRoll()
+        audioSamples.withLock { $0 = preRoll }
         isRecordingFlag = true
 
         let capture = AudioCaptureSourceFactory.make()
@@ -64,7 +68,7 @@ final class WhisperKitEngine: SpeechEngine, @unchecked Sendable {
             guard let self, self.isRecordingFlag else { return }
             if let floats = buffer.floatChannelData?[0] {
                 let count = Int(buffer.frameLength)
-                self.audioSamples.append(contentsOf: UnsafeBufferPointer(start: floats, count: count))
+                self.audioSamples.withLock { $0.append(contentsOf: UnsafeBufferPointer(start: floats, count: count)) }
             }
         }, onLevel: onAudioLevel)
 
@@ -77,7 +81,7 @@ final class WhisperKitEngine: SpeechEngine, @unchecked Sendable {
                 try? await Task.sleep(nanoseconds: 1_500_000_000) // every 1.5s
                 guard let self = self, self.isRecordingFlag else { break }
 
-                let currentSamples = self.audioSamples
+                let currentSamples = self.audioSamples.withLock { $0 }
                 guard Float(currentSamples.count) / 16000.0 > 1.0 else { continue }
 
                 let results: [TranscriptionResult]? = try? await kit.transcribe(
@@ -137,8 +141,10 @@ final class WhisperKitEngine: SpeechEngine, @unchecked Sendable {
             throw SpeechEngineError.transcriptionFailed("No recording available")
         }
 
-        let samples = audioSamples
-        audioSamples = []
+        let samples = audioSamples.withLock { samples in
+            defer { samples = [] }
+            return samples
+        }
 
         guard !samples.isEmpty else {
             return ""
@@ -162,6 +168,6 @@ final class WhisperKitEngine: SpeechEngine, @unchecked Sendable {
         transcriptionTask = nil
         capture?.stop()
         capture = nil
-        audioSamples = []
+        audioSamples.withLock { $0 = [] }
     }
 }
