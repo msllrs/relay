@@ -169,10 +169,14 @@ final class VoiceManager: ObservableObject {
 
             // Max mic volume after engine starts (so it doesn't interfere with audio session setup)
             if UserDefaults.standard.object(forKey: "maxMicOnRecord") == nil || UserDefaults.standard.bool(forKey: "maxMicOnRecord") {
-                if let volume = SystemAudioHelper.getInputVolume(deviceID: deviceID) {
-                    self.previousInputVolume = (volume, deviceID)
+                // Pin the restore to a concrete device: saved against "the
+                // default", a device switch mid-recording would restore the
+                // old mic's level onto the new one and leave the old at 100%.
+                let volumeDevice = deviceID ?? SystemAudioHelper.defaultInputDevice()
+                if let volume = SystemAudioHelper.getInputVolume(deviceID: volumeDevice) {
+                    self.previousInputVolume = (volume, volumeDevice)
                 }
-                SystemAudioHelper.setInputVolume(1.0, deviceID: deviceID)
+                SystemAudioHelper.setInputVolume(1.0, deviceID: volumeDevice)
             }
         }
     }
