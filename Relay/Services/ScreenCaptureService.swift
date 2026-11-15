@@ -82,7 +82,7 @@ final class ScreenCaptureService {
 
         // Stale-TCC guard: after a Sparkle update the grant can go stale and
         // yield an all-black frame even though preflight reports access.
-        if isLikelyBlank(image) { throw CaptureError.blankImage }
+        if Self.isLikelyBlank(image) { throw CaptureError.blankImage }
 
         cached = Cached(image: image, displayID: displayID, time: Date())
         return image
@@ -199,15 +199,17 @@ final class ScreenCaptureService {
 
     // MARK: - Helpers
 
-    /// Cheap heuristic: sample a handful of pixels; if every sample is fully
-    /// black/transparent the capture is almost certainly a stale-TCC blank.
-    private func isLikelyBlank(_ image: CGImage) -> Bool {
+    /// Cheap heuristic: sample a few thousand pixels; if every sample is
+    /// fully black/transparent the capture is almost certainly a stale-TCC
+    /// blank. A stale frame is black everywhere, so dense sampling costs
+    /// nothing there — 16 samples read a black terminal as blank.
+    nonisolated static func isLikelyBlank(_ image: CGImage) -> Bool {
         guard let data = image.dataProvider?.data,
               let ptr = CFDataGetBytePtr(data) else { return false }
         let length = CFDataGetLength(data)
         guard length > 0 else { return true }
         let bytesPerPixel = max(1, image.bitsPerPixel / 8)
-        let samples = 16
+        let samples = 4096
         let stride = max(bytesPerPixel, (length / samples / bytesPerPixel) * bytesPerPixel)
         var offset = 0
         var sawNonBlack = false
