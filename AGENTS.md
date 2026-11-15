@@ -10,7 +10,7 @@ swift build
 
 # Build .app bundle with proper entitlements (required for mic/speech)
 ./build-app.sh
-open .build/Relay.app
+open ".build/Relay Dev.app"
 ```
 
 **Important:** Always use `build-app.sh` when testing voice features. The bare `swift build` binary lacks the Info.plist and codesigning needed for microphone access on macOS. Without the `.app` bundle, `AVAudioEngine` silently receives zeroed audio buffers.
@@ -40,11 +40,11 @@ open .build/Relay.app
 - `SystemAudioHelper` (`Services/SystemAudioHelper.swift`) wraps CoreAudio for input volume control
 
 ### Views
-- **MenuBarPopover** — main UI, owns settings section with shortcut recorder
-- **VoiceNoteButton** — record/stop with pulse animation
-- **ClipboardItemRow** — shows item with remove-on-hover X button
-- **ContextStackView** — list of clipboard items with drag-to-reorder
-- **EmptyStateView** — shows dynamic keyboard shortcut
+- **MenuBarPopover** — main UI: header, record pill, transcription, footer buttons; hosts the settings page
+- **SettingsView** — settings page, dictionary editor, capture history, shortcut recorder
+- **PromptPillView** — idle "press <shortcut>" pill that becomes the stop button and waveform while recording
+- **TranscriptionTextView** — transcript with inline `[ref:N]` chips (**RefChipView**: hover preview, ⌥-click to remove)
+- **RecordingOverlayView** — floating recording indicator below the menu bar icon
 
 ## Concurrency
 - All UI/state types are `@MainActor`
@@ -62,4 +62,6 @@ open .build/Relay.app
 - `customKeyboardShortcut` — JSON-encoded `KeyboardShortcutModel`
 
 ## Tests
-- Test files in `RelayTests/` use XCTest — require Xcode to run (only CLI tools on this machine)
+- `Scripts/run-harnesses.sh` runs every standalone harness in `RelayTests/*-harness.swift` (each names the sources it needs in its header); pass harness paths to run a subset
+- New tests are harnesses: concatenate the sources under test with the harness and run with `swift`, exit non-zero on failure
+- The XCTest files in `RelayTests/` have no test target in Package.swift
