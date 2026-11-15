@@ -356,8 +356,11 @@ private final class StatusItemDropView: NSView {
         self.appState = appState
         self.openPopover = openPopover
         super.init(frame: .zero)
-        registerForDraggedTypes([.fileURL])
+        registerForDraggedTypes(Self.acceptedTypes)
     }
+
+    /// Anything a copy would capture: files, images, text, and links.
+    private static let acceptedTypes: [NSPasteboard.PasteboardType] = [.fileURL, .png, .tiff, .string, .URL]
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
@@ -370,27 +373,17 @@ private final class StatusItemDropView: NSView {
     }
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        guard sender.draggingPasteboard.canReadObject(
-            forClasses: [NSURL.self],
-            options: [NSPasteboard.ReadingOptionKey.urlReadingFileURLsOnly: true]
-        ) else {
-            return []
-        }
-        return .copy
+        sender.draggingPasteboard.availableType(from: Self.acceptedTypes) == nil ? [] : .copy
     }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        guard let urls = sender.draggingPasteboard.readObjects(
-            forClasses: [NSURL.self],
-            options: [NSPasteboard.ReadingOptionKey.urlReadingFileURLsOnly: true]
-        ) as? [URL], !urls.isEmpty else {
-            return false
-        }
+        let items = ClipboardMonitor.items(from: sender.draggingPasteboard)
+        guard !items.isEmpty else { return false }
 
         MainActor.assumeIsolated {
             guard let appState else { return }
-            for url in urls {
-                appState.addItem(ClipboardItem.fromFileURL(url))
+            for item in items {
+                appState.addItem(item)
             }
             openPopover()
         }

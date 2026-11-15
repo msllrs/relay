@@ -58,35 +58,30 @@ final class ClipboardMonitor {
     /// Shared pasteboard processing: read files, images, or text and add to stack.
     private func ingestPasteboard(_ pasteboard: NSPasteboard) {
         guard let appState, !Self.isConcealed(pasteboard) else { return }
+        for item in Self.items(from: pasteboard) where !isDuplicateOfLastItem(item) {
+            appState.addItem(item)
+        }
+    }
 
-        // Try to read file URLs first (Finder copies include icon TIFF too)
+    /// Stack items for what a pasteboard holds: its file URLs (Finder copies
+    /// include an icon TIFF too), else its image, else its text or link.
+    /// Shared by clipboard capture and drops onto the menu bar icon.
+    nonisolated static func items(from pasteboard: NSPasteboard) -> [ClipboardItem] {
         if let fileURLs = readFileURLs(from: pasteboard) {
-            for url in fileURLs {
-                let item = ClipboardItem.fromFileURL(url)
-                if !isDuplicateOfLastItem(item) {
-                    appState.addItem(item)
-                }
-            }
-            return
+            return fileURLs.map(ClipboardItem.fromFileURL)
         }
-
-        // Try to read image
-        if let imageData = Self.readImage(from: pasteboard),
+        if let imageData = readImage(from: pasteboard),
            let path = saveImageToTemp(imageData) {
-            let item = ClipboardItem(contentType: .image, imagePath: path)
-            if !isDuplicateOfLastItem(item) {
-                appState.addItem(item)
-            }
-            return
+            return [ClipboardItem(contentType: .image, imagePath: path)]
         }
-
-        // Try to read text
         if let text = pasteboard.string(forType: .string), !text.isEmpty {
-            let item = Self.textItem(from: text)
-            if !isDuplicateOfLastItem(item) {
-                appState.addItem(item)
-            }
+            return [textItem(from: text)]
         }
+        // A dragged link can carry only the URL type, with no plain text.
+        if let url = (pasteboard.readObjects(forClasses: [NSURL.self]) as? [URL])?.first {
+            return [textItem(from: url.absoluteString)]
+        }
+        return []
     }
 
     /// Markers from the nspasteboard.org convention (plus 1Password's legacy
@@ -142,7 +137,7 @@ final class ClipboardMonitor {
         return ClipboardItem(contentType: contentType, textContent: truncatedText)
     }
 
-    private func readFileURLs(from pasteboard: NSPasteboard) -> [URL]? {
+    private nonisolated static func readFileURLs(from pasteboard: NSPasteboard) -> [URL]? {
         guard let objects = pasteboard.readObjects(forClasses: [NSURL.self]) as? [URL] else {
             return nil
         }
@@ -164,7 +159,7 @@ final class ClipboardMonitor {
     }
 
     /// Save image data to a temp file and return the path.
-    private func saveImageToTemp(_ data: Data) -> String? {
+    private nonisolated static func saveImageToTemp(_ data: Data) -> String? {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("relay-images", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let filename = UUID().uuidString + ".png"
