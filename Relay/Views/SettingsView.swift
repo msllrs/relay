@@ -280,6 +280,10 @@ struct SettingsPage: View {
         SettingsSection("Integration") {
             SettingsToggle("MCP bridge for Claude Code", isOn: $appState.mcpBridgeEnabled)
 
+            if appState.mcpBridgeEnabled {
+                MCPSetupHint()
+            }
+
             SettingsToggle("Siri voice activation", isOn: $appState.siriActivationEnabled)
 
             if appState.siriActivationEnabled {
@@ -897,6 +901,56 @@ private struct SiriSetupHint: View {
             Button("Open Shortcuts") {
                 if let url = URL(string: "shortcuts://") {
                     NSWorkspace.shared.open(url)
+                }
+            }
+            .font(.system(size: 11))
+            .controlSize(.small)
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+    }
+}
+
+// MARK: - MCP Setup Hint
+
+/// The bridge only writes files; Claude Code still has to be told about the
+/// server bundled inside the app. Give the exact command for whichever build
+/// is running — dev builds live elsewhere and answer to relay-dev:// URLs.
+private struct MCPSetupHint: View {
+    @EnvironmentObject var appState: AppState
+    @State private var copied = false
+
+    private static var command: String {
+        let server = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/relay-mcp-server").path
+        if Bundle.main.bundleIdentifier == "com.msllrs.relay.dev" {
+            return "claude mcp add -s user relay-dev -e RELAY_URL_SCHEME=relay-dev -- \"\(server)\""
+        }
+        return "claude mcp add -s user relay -- \"\(server)\""
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Run this once in Terminal so Claude Code can reach Relay from any project:")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Text(Self.command)
+                .font(.system(size: 11, design: .monospaced))
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Button(copied ? "Copied" : "Copy Command") {
+                let pasteboard = NSPasteboard.general
+                pasteboard.clearContents()
+                pasteboard.setString(Self.command, forType: .string)
+                // Skip the monitor's next poll so the command isn't captured.
+                appState.lastWrittenChangeCount = pasteboard.changeCount
+                copied = true
+                Task {
+                    try? await Task.sleep(for: .seconds(1.2))
+                    copied = false
                 }
             }
             .font(.system(size: 11))
