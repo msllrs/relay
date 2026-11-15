@@ -192,7 +192,8 @@ enum Bridge {
             name: "relay_get_context",
             description: "Get the composed prompt from Relay's current context stack. "
                 + "Returns the same output that Relay's 'Copy Prompt' button produces — "
-                + "structured XML or Markdown with voice notes and clipboard items.",
+                + "structured XML or Markdown with voice notes and clipboard items — "
+                + "followed by any images in the stack.",
             inputSchema: emptySchema
         ),
         Tool(
@@ -255,7 +256,10 @@ enum Bridge {
     static func callTool(name: String, arguments: [String: Value]?) async throws -> CallTool.Result {
         switch name {
         case "relay_get_context":
-            return textResult(forBridgeFile: "prompt.txt")
+            guard let prompt = readBridgeFile("prompt.txt") else {
+                return .init(content: [.text(notActiveMessage)])
+            }
+            return .init(content: [.text(prompt)] + imageContents())
         case "relay_get_stack":
             return textResult(forBridgeFile: "state.json")
         case "relay_get_status":
@@ -298,7 +302,29 @@ enum Bridge {
         guard let prompt = readBridgeFile("prompt.txt") else {
             return .init(content: [.text("Relay has no context items.")])
         }
-        return .init(content: [.text(prompt)])
+        return .init(content: [.text(prompt)] + imageContents())
+    }
+
+    /// The stack's images, attached so the agent sees them without a file
+    /// read — the prompt only names their paths, which clients without file
+    /// access can't open. Formats the API can't take, and files over its
+    /// 5 MB limit once base64-encoded, stay path-only.
+    private static func imageContents() -> [Tool.Content] {
+        struct State: Decodable {
+            struct Item: Decodable { let imagePath: String? }
+            let items: [Item]
+        }
+        let mimeTypes = ["png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
+                         "gif": "image/gif", "webp": "image/webp"]
+        guard let raw = readBridgeFile("state.json"),
+              let state = try? JSONDecoder().decode(State.self, from: Data(raw.utf8)) else { return [] }
+        return state.items.compactMap { item in
+            guard let path = item.imagePath,
+                  let mimeType = mimeTypes[URL(fileURLWithPath: path).pathExtension.lowercased()],
+                  let data = FileManager.default.contents(atPath: path),
+                  data.count <= 3_750_000 else { return nil }
+            return .image(data: data.base64EncodedString(), mimeType: mimeType)
+        }
     }
 
     private static func addContext(arguments: [String: Value]?) async throws -> CallTool.Result {
