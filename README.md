@@ -93,10 +93,10 @@ Requires macOS 15+ and Swift 6.0 toolchain.
 git clone https://github.com/msllrs/relay.git
 cd relay
 ./build-app.sh
-open .build/Relay.app
+open ".build/Relay Dev.app"
 ```
 
-Use `./build-app.sh --release` for an optimized build. Use `./build-app.sh --notarize` to create a signed, notarized release with DMG.
+Debug builds are named Relay Dev so they can sit next to an installed Relay. Use `./build-app.sh --release` for an optimized build (`.build/Relay.app`). Use `./build-app.sh --notarize` to create a signed, notarized release with DMG.
 
 ## Troubleshooting
 
