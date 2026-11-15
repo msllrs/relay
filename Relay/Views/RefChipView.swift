@@ -53,9 +53,18 @@ struct RefChipView: View {
                 get: { showPopover && !optionHeld },
                 set: { if !$0 { showPopover = false } }
             ), arrowEdge: .bottom) {
-                chipPreview
-                    .frame(maxWidth: 280)
-                    .padding(10)
+                VStack(alignment: .leading, spacing: 6) {
+                    chipPreview
+                    // ⌥-click is the only way to drop a single item, and
+                    // nothing else in the UI mentions it.
+                    if onRemove != nil {
+                        Text("\u{2325}-click to remove")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .frame(maxWidth: 280, alignment: .leading)
+                .padding(10)
             }
             .animation(.easeInOut(duration: 0.12), value: optionHeld && isHovered)
     }
