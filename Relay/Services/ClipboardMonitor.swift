@@ -71,7 +71,7 @@ final class ClipboardMonitor {
         }
 
         // Try to read image
-        if let imageData = readImage(from: pasteboard),
+        if let imageData = Self.readImage(from: pasteboard),
            let path = saveImageToTemp(imageData) {
             let item = ClipboardItem(contentType: .image, imagePath: path)
             if !isDuplicateOfLastItem(item) {
@@ -150,14 +150,17 @@ final class ClipboardMonitor {
         return fileURLs.isEmpty ? nil : fileURLs
     }
 
-    private func readImage(from pasteboard: NSPasteboard) -> Data? {
-        let imageTypes: [NSPasteboard.PasteboardType] = [.tiff, .png]
-        for type in imageTypes {
-            if let data = pasteboard.data(forType: type) {
-                return data
-            }
+    /// PNG bytes for the copied image. Saved files are named `.png`, and the
+    /// pasteboard hands out TIFF on request even for a PNG copy, so asking for
+    /// TIFF first wrote TIFF into every `.png` — a format most LLM tools
+    /// can't read, at several times the size.
+    nonisolated static func readImage(from pasteboard: NSPasteboard) -> Data? {
+        if let png = pasteboard.data(forType: .png) {
+            return png
         }
-        return nil
+        guard let tiff = pasteboard.data(forType: .tiff),
+              let rep = NSBitmapImageRep(data: tiff) else { return nil }
+        return rep.representation(using: .png, properties: [:])
     }
 
     /// Save image data to a temp file and return the path.
