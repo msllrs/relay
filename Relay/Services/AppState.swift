@@ -953,8 +953,14 @@ final class AppState: ObservableObject {
                 self.stopMonitoring()
             }
         })
-        // Install Esc monitor to cancel
+        // Install Esc monitor to cancel. The tap consumes every Esc while
+        // recording, so the annotation overlay never sees one — an Esc meant
+        // to drop a mark drawn mid-dictation must end that session instead.
         hotkeyManager?.startEscMonitor { [weak self] in
+            if let annotation = self?.annotationManager, annotation.isSessionActive {
+                annotation.endSession()
+                return
+            }
             withAnimation(.easeInOut(duration: 0.25)) {
                 self?.cancelDictation()
             }
