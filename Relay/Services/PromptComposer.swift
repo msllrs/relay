@@ -110,11 +110,12 @@ enum PromptComposer {
             let fence = fence(for: raw)
             return "\(fence)\n\(raw)\n\(fence)"
         case .image:
-            return "![image](\(raw.replacingOccurrences(of: "[image: ", with: "").replacingOccurrences(of: "]", with: "")))"
+            let path = item.imagePath ?? raw.replacingOccurrences(of: "[image: ", with: "").replacingOccurrences(of: "]", with: "")
+            return "![image](\(linkDestination(path)))"
         case .annotation:
             let note = item.textContent ?? ""
             guard let path = item.imagePath else { return note }
-            let image = "![annotation](\(path))"
+            let image = "![annotation](\(linkDestination(path)))"
             return note.isEmpty ? image : "\(note)\n\n\(image)"
         case .file, .folder:
             return "`\(raw)`"
@@ -125,6 +126,14 @@ enum PromptComposer {
         case .text, .voiceNote:
             return raw
         }
+    }
+
+    // CommonMark ends a bare destination at whitespace and balances parentheses,
+    // so anything beyond a plain path goes in `<…>` with its angle brackets escaped.
+    private static func linkDestination(_ path: String) -> String {
+        guard path.contains(where: { $0.isWhitespace || "()<>".contains($0) }) else { return path }
+        let escaped = path.replacingOccurrences(of: "<", with: "\\<").replacingOccurrences(of: ">", with: "\\>")
+        return "<\(escaped)>"
     }
 
     private static func fence(for content: String) -> String {

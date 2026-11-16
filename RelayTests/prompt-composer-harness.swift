@@ -108,6 +108,43 @@ expect("backtick-free payload keeps the minimum three-backtick fence",
        plain.contains("```\n{\"a\": 1}\n```"),
        "got:\n\(plain)")
 
+// MARK: - Markdown image destinations
+
+// A Finder copy of a Desktop screenshot keeps its real path, spaces and all.
+// CommonMark ends an unbracketed destination at the first space, so the link
+// broke there; `]` was stripped out of the path and `)` closed the link early.
+func image(_ path: String) -> ClipboardItem {
+    ClipboardItem(contentType: .image, imagePath: path)
+}
+
+let spaced = PromptComposer.compose(
+    items: [image("/Users/me/Desktop/Screenshot 2026-11-15 at 10.04.12 PM.png")], format: .markdown)
+expect("image path with spaces is wrapped in angle brackets",
+       spaced.contains("![image](</Users/me/Desktop/Screenshot 2026-11-15 at 10.04.12 PM.png>)"),
+       "got:\n\(spaced)")
+
+let bracketed = PromptComposer.compose(items: [image("/tmp/shots/[draft] mock (1).png")], format: .markdown)
+expect("image path keeps its brackets and parentheses",
+       bracketed.contains("![image](</tmp/shots/[draft] mock (1).png>)"),
+       "got:\n\(bracketed)")
+
+let angled = PromptComposer.compose(items: [image("/tmp/a<b>.png")], format: .markdown)
+expect("angle brackets inside the path are escaped",
+       angled.contains("![image](</tmp/a\\<b\\>.png>)"),
+       "got:\n\(angled)")
+
+let simple = PromptComposer.compose(items: [image("/tmp/relay-images/ABC.png")], format: .markdown)
+expect("plain image path is left bare",
+       simple.contains("![image](/tmp/relay-images/ABC.png)"),
+       "got:\n\(simple)")
+
+let annotated = PromptComposer.compose(
+    items: [ClipboardItem(contentType: .annotation, textContent: "this button", imagePath: "/tmp/My Shots/a.png")],
+    format: .markdown)
+expect("annotation image path with spaces is wrapped too",
+       annotated.contains("![annotation](</tmp/My Shots/a.png>)"),
+       "got:\n\(annotated)")
+
 if failures > 0 {
     print("\n\(failures) failure(s)")
     exit(1)
