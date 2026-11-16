@@ -13,6 +13,9 @@
 //   the new one's words and the new one's stop finds nothing.
 // - A stop or Esc that lands while a slow start is still awaiting: it finds
 //   no capture, then the start resumes and leaves the mic running.
+// - A start that fails after the user has already begun the next dictation:
+//   its failure marked the newer one as stopped, so that one could never be
+//   stopped and its capture kept running.
 
 import AVFoundation
 import CoreAudio
@@ -74,6 +77,10 @@ class FakeEngine: SpeechEngine, @unchecked Sendable {
         let label = lock.withLock { labels.isEmpty ? "?" : labels.removeFirst() }
         lock.withLock { _session = label }
         try? await Task.sleep(for: startDelay)
+        if label == "fail" {
+            lock.withLock { _session = nil }
+            throw SpeechEngineError.recordingFailed
+        }
         lock.withLock { _capturing = true }
     }
 
@@ -181,6 +188,31 @@ func run() async {
         expect("cancel during a slow start ends the recording", !vm.isRecording)
         expect("cancel during a slow start leaves the mic level alone",
                SystemAudioHelper.volume == 0.5, "volume \(SystemAudioHelper.volume)")
+    }
+
+    // 4. A slow start fails after the user stopped it and started again.
+    do {
+        SystemAudioHelper.volume = 0.5
+        let vm = VoiceManager()
+        let engine = FakeEngine.current!
+        engine.labels = ["fail", "next"]
+        engine.startDelay = .milliseconds(200)
+
+        var failed = 0
+        var next: String?
+        vm.startRecording(onStartFailure: { failed += 1 })
+        await settle(20)
+        vm.stopRecording { _ in }
+        vm.startRecording(onStartFailure: { failed += 1 })
+        await settle(700)
+
+        expect("a failed start reports only its own failure", failed == 1, "failures \(failed)")
+        expect("a failed start leaves the next dictation recording", vm.isRecording)
+        expect("a failed start leaves no error on the next dictation", vm.error == nil, vm.error ?? "")
+        vm.stopRecording { next = $0 }
+        await settle(300)
+        expect("the next dictation can still be stopped", next == "next", "got \(next ?? "nil")")
+        expect("the next dictation's stop turns the mic off", !engine.capturing)
     }
 }
 

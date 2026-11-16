@@ -128,9 +128,16 @@ final class VoiceManager: ObservableObject {
     /// its stop, and a stop during a slow start would find no capture to end.
     private var engineOperation: Task<Void, Never>?
 
+    /// Bumped by each start. Engine work runs later in the chain, so a slow
+    /// start or stop checks this before touching state that may by then
+    /// belong to a newer dictation.
+    private var recordingSession = 0
+
     func startRecording(onStartFailure: (@MainActor () -> Void)? = nil) {
         guard !isRecording else { return }
 
+        recordingSession += 1
+        let session = recordingSession
         error = nil
         partialTranscription = ""
         withAnimation(.easeInOut(duration: 0.25)) {
@@ -167,9 +174,13 @@ final class VoiceManager: ObservableObject {
                     }
                 })
             } catch {
-                self.error = error.localizedDescription
-                withAnimation(.easeInOut(duration: 0.25)) {
-                    self.isRecording = false
+                // Once a newer dictation has started, isRecording and error
+                // are its own; clearing them would leave it unstoppable.
+                if session == self.recordingSession {
+                    self.error = error.localizedDescription
+                    withAnimation(.easeInOut(duration: 0.25)) {
+                        self.isRecording = false
+                    }
                 }
                 onStartFailure?()
                 return
@@ -178,8 +189,9 @@ final class VoiceManager: ObservableObject {
             // Max mic volume after engine starts (so it doesn't interfere with audio session setup).
             // A stop that landed during the start's awaits has already run the
             // restore; maxing now would leave the mic at 100% and the next
-            // session would save 100% as the level to return to.
-            if self.isRecording,
+            // session would save 100% as the level to return to. A newer
+            // session recording doesn't count: this one was still stopped.
+            if session == self.recordingSession, self.isRecording,
                UserDefaults.standard.object(forKey: "maxMicOnRecord") == nil || UserDefaults.standard.bool(forKey: "maxMicOnRecord") {
                 // Pin the restore to a concrete device: saved against "the
                 // default", a device switch mid-recording would restore the
@@ -201,6 +213,7 @@ final class VoiceManager: ObservableObject {
         }
         audioLevel = 0
 
+        let session = recordingSession
         let engine = activeEngine
         let previous = engineOperation
         engineOperation = Task {
@@ -212,7 +225,10 @@ final class VoiceManager: ObservableObject {
                 onComplete(transcription)
             } catch {
                 self.restoreInputVolume()
-                self.error = error.localizedDescription
+                // Don't show this stop's error over a newer dictation.
+                if session == self.recordingSession {
+                    self.error = error.localizedDescription
+                }
                 onComplete("")
             }
         }
