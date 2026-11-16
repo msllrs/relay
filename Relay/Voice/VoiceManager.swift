@@ -122,6 +122,12 @@ final class VoiceManager: ObservableObject {
         downloadComplete = false
     }
 
+    /// The last start/stop/cancel queued on the engine. Engines keep a
+    /// session's state on the instance, so each call waits for the one before
+    /// it: a start during a slow finalize would reset the old session under
+    /// its stop, and a stop during a slow start would find no capture to end.
+    private var engineOperation: Task<Void, Never>?
+
     func startRecording(onStartFailure: (@MainActor () -> Void)? = nil) {
         guard !isRecording else { return }
 
@@ -137,7 +143,9 @@ final class VoiceManager: ObservableObject {
         if let id = deviceID, !AudioDeviceManager.inputDevices().contains(where: { $0.id == id }) {
             deviceID = nil
         }
-        Task {
+        let previous = engineOperation
+        engineOperation = Task {
+            await previous?.value
             do {
                 // Request mic permission before engines that don't handle it internally.
                 // WhisperKit and NativeSpeechEngine call requestRecordPermission themselves;
@@ -194,7 +202,9 @@ final class VoiceManager: ObservableObject {
         audioLevel = 0
 
         let engine = activeEngine
-        Task {
+        let previous = engineOperation
+        engineOperation = Task {
+            await previous?.value
             do {
                 let transcription = try await engine.stopAndTranscribe()
                 self.restoreInputVolume()
@@ -212,7 +222,9 @@ final class VoiceManager: ObservableObject {
         guard isRecording else { return }
 
         let engine = activeEngine
-        Task {
+        let previous = engineOperation
+        engineOperation = Task {
+            await previous?.value
             await engine.cancel()
             self.restoreInputVolume()
             withAnimation(.easeInOut(duration: 0.25)) {
