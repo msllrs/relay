@@ -6,17 +6,13 @@ struct CaptureHistoryStore {
     let fileURL: URL
 
     static let `default` = CaptureHistoryStore(
-        fileURL: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Relay", isDirectory: true)
-            .appendingPathComponent("capture-history.json")
+        fileURL: AppSupport.current.appendingPathComponent("capture-history.json")
     )
 
     /// Composed prompt outputs (what got copied/pasted out), kept separately
     /// from captures so the two histories roll independently.
     static let outputs = CaptureHistoryStore(
-        fileURL: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Relay", isDirectory: true)
-            .appendingPathComponent("output-history.json")
+        fileURL: AppSupport.current.appendingPathComponent("output-history.json")
     )
 
     func load() -> [CaptureHistoryEntry] {

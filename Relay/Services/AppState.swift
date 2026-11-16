@@ -1322,9 +1322,7 @@ final class AppState: ObservableObject {
         pruneHistoryImages()
     }
 
-    private static let historyImagesDirectory = FileManager.default
-        .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("Relay", isDirectory: true)
+    private static let historyImagesDirectory = AppSupport.current
         .appendingPathComponent("history-images", isDirectory: true)
 
     /// History persists across reboots, but captured images live in the temp

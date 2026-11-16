@@ -5,8 +5,8 @@ import MCP
 /// to Claude Code, and pushes items/commands back into the app.
 ///
 /// Read path:  Relay's `MCPBridgeWriter` writes state.json / status.json /
-/// prompt.txt under ~/Library/Application Support/Relay/mcp; this server
-/// reads them on demand.
+/// prompt.txt under ~/Library/Application Support/Relay/mcp (Relay Dev/mcp for
+/// dev builds); this server reads them on demand.
 ///
 /// Write path: signal files (`signal/stop`) and queued items (`queue/*.json`)
 /// are picked up by the app's 0.5s bridge poll; recording start/stop goes
@@ -101,9 +101,14 @@ enum Bridge {
     static let notActiveMessage =
         "Relay bridge not active. Enable 'MCP bridge for Claude Code' in Relay settings."
 
+    /// Same folder the bundling app writes to. Inside <app>/Contents/MacOS,
+    /// Bundle.main resolves to the enclosing app, so a dev build's server
+    /// reads Relay Dev's bridge. Mirrors `AppSupport.directory` in the app.
     static var bridgeDirectory: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Relay/mcp", isDirectory: true)
+        let folder = Bundle.main.bundleIdentifier == "com.msllrs.relay.dev" ? "Relay Dev" : "Relay"
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent(folder, isDirectory: true)
+            .appendingPathComponent("mcp", isDirectory: true)
     }
 
     static var signalDirectory: URL {

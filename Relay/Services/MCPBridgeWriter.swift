@@ -12,10 +12,7 @@ final class MCPBridgeWriter {
     private var imagePathCache: [String: String] = [:]
     private var isRunning = false
 
-    static let bridgeDirectory: URL = {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        return appSupport.appendingPathComponent("Relay/mcp", isDirectory: true)
-    }()
+    static let bridgeDirectory = AppSupport.current.appendingPathComponent("mcp", isDirectory: true)
 
     private static let imagesDirectory: URL = {
         bridgeDirectory.appendingPathComponent("images", isDirectory: true)
