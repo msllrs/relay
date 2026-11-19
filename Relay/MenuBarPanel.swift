@@ -322,11 +322,15 @@ final class MenuBarPanelController: NSObject {
 
     private func installDismissal() {
         // Clicks in other apps (their windows, the desktop, other menu bar items). Clicks in
-        // Relay's own windows, the status item and any popover the panel opens, are local
-        // events and never come here.
-        clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
+        // Relay's own windows (the panel, any popover it opens) are local events and shouldn't
+        // come here, but on macOS 27 they can: once Relay has handed focus back to another app
+        // with its `activate()`, as closing the panel does, a click in the reopened panel reaches
+        // this monitor as well, the same event with the panel's window number, and every click
+        // in the panel closed it. So a click in a window of Relay's never counts as outside.
+        clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+            let windowNumber = event.windowNumber
             MainActor.assumeIsolated {
-                guard let self, !self.isPinned() else { return }
+                guard let self, !self.isPinned(), NSApp.window(withWindowNumber: windowNumber) == nil else { return }
                 self.close(.clickedOutside)
             }
         }
