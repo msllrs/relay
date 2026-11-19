@@ -25,7 +25,13 @@ for harness in "${harnesses[@]}"; do
 
     # shellcheck disable=SC2086
     cat $sources > "$WORK/$name.swift" < /dev/null
-    if swift ${flags[@]+"${flags[@]}"} "$WORK/$name.swift" > "$WORK/$name.log" 2>&1; then
+    # Harnesses with an @main entry point are compiled, the way their headers run them.
+    if echo "$header" | grep -q 'parse-as-library'; then
+        run() { swiftc -parse-as-library -swift-version 6 "$WORK/$name.swift" -o "$WORK/$name" && "$WORK/$name"; }
+    else
+        run() { swift ${flags[@]+"${flags[@]}"} "$WORK/$name.swift"; }
+    fi
+    if run > "$WORK/$name.log" 2>&1; then
         echo "PASS  $name ($(grep -c '^PASS' "$WORK/$name.log") checks)"
     else
         echo "FAIL  $name"
