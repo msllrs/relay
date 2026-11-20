@@ -174,9 +174,7 @@ struct MenuBarPanelRoot<Content: View>: View {
             }
             .coordinateSpace(.named(PanelShape.coordinateSpace))
             .environment(\.panelShape, shape)
-            // While the window shrinks the hosting view stays as tall as it was; the content
-            // keeps to its top rather than centring in it.
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .frame(maxWidth: .infinity, alignment: .top)
     }
 }
 
@@ -438,10 +436,9 @@ final class MenuBarPanelController: NSObject {
             guard self.isShown else { return }
             let height = self.contentHeight
             if !self.isOpening, abs(self.presentedHeight - height) > 0.5 {
-                // An animation is under way or about to start: make room for the content and
-                // let its frames drive the window. Should none come, ease there anyway.
+                // An animation is under way or about to start: let its frames drive the window
+                // and the hosting view both. Should none come, ease there anyway.
                 self.stopResize()
-                self.pinHosting(height: max(height, self.panel.frame.height, self.presentedHeight))
                 DispatchQueue.main.asyncAfter(deadline: .now() + PanelStyle.animationStartGrace) { [weak self] in
                     guard let self, self.isShown, !self.isFollowing else { return }
                     self.resize(animated: true)
@@ -456,6 +453,12 @@ final class MenuBarPanelController: NSObject {
     /// animating it: the window takes the same height in the same frame, so the two move as one
     /// surface on the content's own curve, whichever it is (the page morph's ease, a spring, a
     /// shorter ease). Arrived, the window lands with it.
+    ///
+    /// The hosting view takes that height too, along the window's top. `NSHostingView` sizes its
+    /// root to the root's own animating size, not its bounds (a flexible frame on the root doesn't
+    /// stretch it), and centres it in them: pinned any taller, as it was for the move, the content
+    /// dropped half the difference below the window's top, so the page morph opened on bare glass
+    /// with the page sliding up into place, and the main page slid down out of the window.
     private func contentPresented(height: CGFloat) {
         presentedHeight = height
         guard isShown, !isOpening else { return }
@@ -464,8 +467,10 @@ final class MenuBarPanelController: NSObject {
         isFollowing = animating
         stopResize()
         // Landed: on layout's height, not the last step's (a spring's tail ends a hair off it).
-        let target = targetFrame(contentHeight: animating ? height : layoutHeight)
+        let drawn = animating ? height : layoutHeight
+        let target = targetFrame(contentHeight: drawn)
         if panel.frame != target { panel.setFrame(target, display: false) }
+        if hosting.frame.height != drawn { pinHosting(height: drawn) }
         if !animating { scheduleSettle() }
     }
 
@@ -494,9 +499,10 @@ final class MenuBarPanelController: NSObject {
         if link != nil, target == resizeTo { return }
         let animate = animated && isShown && current.height > 0 && target != current
             && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        // The content never shifts while the window moves: pinned to the top and as tall as
-        // the taller of the two frames, the window reveals or hides it. Unpinned on arrival.
-        pinHosting(height: animate ? max(height, current.height) : height)
+        // The content never shifts while the window moves: already at its new height (nothing
+        // animates it), pinned to the top, the window reveals or hides it. Exactly its height:
+        // a taller hosting view would centre it (see `contentPresented(height:)`).
+        pinHosting(height: height)
         guard animate else {
             stopResize()
             panel.setFrame(target, display: true)
