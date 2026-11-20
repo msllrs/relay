@@ -4,13 +4,13 @@
 //       Relay/Services/LoneModifierHotkeyMachine.swift Relay/Services/LoneModifierHotkeyMonitor.swift \
 //       RelayTests/lone-modifier-tap-harness.swift > /tmp/lmt-test.swift && swift /tmp/lmt-test.swift
 // Exits non-zero on failure. Needs Accessibility for the terminal: it posts
-// synthetic Right ⌥ / Left ⌥ flagsChanged events and ⌥F19 presses (which no
-// app acts on), always releasing every modifier it pressed. Typing while it
+// synthetic Right ⌥ / Left ⌥ / ⌘ / ⇧ flagsChanged events and ⌥F19 and ⌥⌘⇧F19
+// presses (which no app acts on), always releasing every modifier it pressed. Typing while it
 // runs can make it fail.
 //
 // Installs the same monitor Relay does for a Right ⌥ shortcut and checks
-// what it reports for holds, taps, the other side, and ⌥F19 typed during a
-// hold — and, from a listen-only tap further down the chain, that every
+// what it reports for holds, taps, the other side, ⌥F19 typed inside the
+// start delay, and a ⌘⇧F19 combo typed mid-recording — and, from a listen-only tap further down the chain, that every
 // event it saw still reached the session: the modifier must keep working
 // in other apps. A main-thread stall mid-hold must not lose the release.
 
@@ -86,8 +86,9 @@ func f19Press(flags: UInt64) {
 }
 /// Never leave a modifier down, whatever happens.
 func releaseAll() {
-    modifier(.rightOption, down: false)
-    modifier(.leftOption, down: false)
+    for key in [ModifierKey.rightOption, .leftOption, .leftCommand, .leftShift] {
+        modifier(key, down: false)
+    }
 }
 atexit { releaseAll() }
 
@@ -136,10 +137,18 @@ MainActor.assumeIsolated {
         modifier(.rightOption, down: false)
     }
 
-    scenario("F19 typed while recording cancels", [.begin, .cancel]) {
+    // A screenshot-style combo mid-dictation (⌘⇧ + F19 standing in for 4,
+    // so nothing real is captured): the recording runs on to the release.
+    scenario("⌘⇧F19 typed while recording doesn't cancel", [.begin, .end]) {
+        let cmd = ModifierKey.leftCommand.genericMask | ModifierKey.leftCommand.deviceMask!
+        let shift = ModifierKey.leftShift.genericMask | ModifierKey.leftShift.deviceMask!
         modifier(.rightOption, down: true)
         run(hold + 0.15)
-        f19Press(flags: optionHeld)
+        modifier(.leftCommand, down: true, alsoHeld: optionHeld)
+        modifier(.leftShift, down: true, alsoHeld: optionHeld | cmd)
+        f19Press(flags: optionHeld | cmd | shift)
+        modifier(.leftShift, down: false, alsoHeld: optionHeld | cmd)
+        modifier(.leftCommand, down: false, alsoHeld: optionHeld)
         run(0.1)
         modifier(.rightOption, down: false)
     }

@@ -5,11 +5,13 @@
 // Exits non-zero on failure.
 //
 // A lone modifier (Right ⌥, fn, …) as the dictation shortcut. Hold mode:
-// held alone past the start delay begins, release ends, any other key while
-// held cancels. Toggle mode: a clean press and release toggles. Either way
+// held alone past the start delay begins and release ends; anything else
+// inside the delay spoils it, but once recording, keys pass through and the
+// recording carries on (screenshots, ⌘C into the stack, notes) until the
+// release. Toggle mode: a clean press and release toggles. Either way
 // ⌥-shortcuts typed in other apps must never start a recording. Cases are
 // adapted from Voiced's HotkeyStateMachineTests (MIT, Copyright (c) 2026
-// Eric Zakariasson).
+// Eric Zakariasson); unlike Voiced, keys don't cancel a running recording.
 
 import Foundation
 
@@ -107,25 +109,67 @@ do {
     expect("hold: and ends", m.handle(flags(.rightOption, Flags.none, at: 3), mode: .hold), [.end])
 }
 
-// A key typed after the recording began cancels it (Voiced: "pressing any
-// other key while holding a lone modifier" cancels), once.
+// Once recording, a key typed with the modifier passes through and the
+// recording carries on until the release (unlike Voiced, which cancels).
 do {
     var m = Machine(key: .rightOption)
     _ = m.handle(flags(.rightOption, Flags.rightOption, at: 0), mode: .hold)
     _ = m.advance(to: delay)
-    expect("hold: a key while recording cancels", m.handle(keyDown(digitTwo, Flags.rightOption, at: 1), mode: .hold), [.cancel])
-    expect("hold: not active after cancel", m.isActive, false)
-    expect("hold: repeat after cancel ignored", m.handle(keyDown(digitTwo, Flags.rightOption, at: 1.1), mode: .hold), [])
-    expect("hold: release after cancel does nothing", m.handle(flags(.rightOption, Flags.none, at: 2), mode: .hold), [])
+    expect("hold: a key while recording doesn't cancel", m.handle(keyDown(digitTwo, Flags.rightOption, at: 1), mode: .hold), [])
+    expect("hold: still active after the key", m.isActive, true)
+    expect("hold: repeats ignored", m.handle(keyDown(digitTwo, Flags.rightOption, at: 1.1), mode: .hold), [])
+    expect("hold: key up ignored", m.handle(keyUp(digitTwo, Flags.rightOption, at: 1.2), mode: .hold), [])
+    expect("hold: release still ends", m.handle(flags(.rightOption, Flags.none, at: 2), mode: .hold), [.end])
 }
 
-// Esc while recording cancels too (Relay's Esc tap cancels as well; the
-// manager makes a second cancel harmless).
+// Esc is left to Relay's Esc tap, which cancels the dictation itself.
 do {
     var m = Machine(key: .rightOption)
     _ = m.handle(flags(.rightOption, Flags.rightOption, at: 0), mode: .hold)
     _ = m.advance(to: delay)
-    expect("hold: Esc while recording cancels", m.handle(keyDown(escape, Flags.rightOption, at: 1), mode: .hold), [.cancel])
+    expect("hold: Esc while recording is left to the Esc tap", m.handle(keyDown(escape, Flags.rightOption, at: 1), mode: .hold), [])
+}
+
+// ⌘⇧4 while holding Right ⌥: a screenshot mid-dictation. ⌘ and ⇧ join and
+// leave, 4 goes down and up; the recording runs until Right ⌥ lifts.
+do {
+    var m = Machine(key: .rightOption)
+    let cmdShift = EventFlagMask.command | EventFlagMask.leftCommand | EventFlagMask.shift | EventFlagMask.leftShift
+    _ = m.handle(flags(.rightOption, Flags.rightOption, at: 0), mode: .hold)
+    _ = m.advance(to: delay)
+    var fired: [Machine.Action] = []
+    fired += m.handle(flags(.leftCommand, Flags.rightOption | EventFlagMask.command | EventFlagMask.leftCommand, at: 1), mode: .hold)
+    fired += m.handle(flags(.leftShift, Flags.rightOption | cmdShift, at: 1.05), mode: .hold)
+    fired += m.handle(keyDown(21, Flags.rightOption | cmdShift, at: 1.1), mode: .hold)
+    fired += m.handle(keyUp(21, Flags.rightOption | cmdShift, at: 1.2), mode: .hold)
+    fired += m.handle(flags(.leftShift, Flags.rightOption | EventFlagMask.command | EventFlagMask.leftCommand, at: 1.3), mode: .hold)
+    fired += m.handle(flags(.leftCommand, Flags.rightOption, at: 1.35), mode: .hold)
+    expect("screenshot: ⌘⇧4 while recording does nothing", fired, [])
+    expect("screenshot: still active", m.isActive, true)
+    expect("screenshot: release ends", m.handle(flags(.rightOption, Flags.none, at: 3), mode: .hold), [.end])
+}
+
+// Right ⌘ as the hotkey: ⇧4 while holding it makes ⌘⇧4 for the system.
+// The release ends the recording whether ⇧ lifts first or last.
+do {
+    let shift = EventFlagMask.shift | EventFlagMask.leftShift
+    var m = Machine(key: .rightCommand)
+    _ = m.handle(flags(.rightCommand, Flags.rightCommand, at: 0), mode: .hold)
+    _ = m.advance(to: delay)
+    var fired = m.handle(flags(.leftShift, Flags.rightCommand | shift, at: 1), mode: .hold)
+    fired += m.handle(keyDown(21, Flags.rightCommand | shift, at: 1.1), mode: .hold)
+    fired += m.handle(keyUp(21, Flags.rightCommand | shift, at: 1.2), mode: .hold)
+    fired += m.handle(flags(.leftShift, Flags.rightCommand, at: 1.3), mode: .hold)
+    expect("Right ⌘: ⇧4 while recording does nothing", fired, [])
+    expect("Right ⌘: release ends", m.handle(flags(.rightCommand, Flags.none, at: 2), mode: .hold), [.end])
+
+    var n = Machine(key: .rightCommand)
+    _ = n.handle(flags(.rightCommand, Flags.rightCommand, at: 0), mode: .hold)
+    _ = n.advance(to: delay)
+    _ = n.handle(flags(.leftShift, Flags.rightCommand | shift, at: 1), mode: .hold)
+    _ = n.handle(keyDown(21, Flags.rightCommand | shift, at: 1.1), mode: .hold)
+    expect("Right ⌘: released before ⇧ still ends", n.handle(flags(.rightCommand, Flags.none | shift, at: 1.2), mode: .hold), [.end])
+    expect("Right ⌘: ⇧ lifting after is nothing", n.handle(flags(.leftShift, Flags.none, at: 1.3), mode: .hold), [])
 }
 
 // Fast typing: a letter still down when the modifier goes down only comes up
@@ -150,8 +194,10 @@ do {
     var n = Machine(key: .rightOption)
     _ = n.handle(flags(.rightOption, Flags.rightOption, at: 0), mode: .hold)
     _ = n.advance(to: delay)
-    expect("hold: ⌘ joining while recording cancels",
-           n.handle(flags(.leftCommand, Flags.commandAndRightOption, at: 1), mode: .hold), [.cancel])
+    expect("hold: ⌘ joining while recording doesn't cancel",
+           n.handle(flags(.leftCommand, Flags.commandAndRightOption, at: 1), mode: .hold), [])
+    expect("hold: ⌘ leaving doesn't end it", n.handle(flags(.leftCommand, Flags.rightOption, at: 1.1), mode: .hold), [])
+    expect("hold: still active with ⌘ gone", n.isActive, true)
 }
 
 // Already holding another modifier when the hotkey goes down: a chord.
@@ -198,8 +244,8 @@ do {
     var m = Machine(key: .rightOption)
     _ = m.handle(flags(.rightOption, Flags.rightOption, at: 0), mode: .hold)
     _ = m.advance(to: delay)
-    expect("quirk: Left ⌥ joining cancels", m.handle(flags(.leftOption, Flags.bothOptions, at: 1), mode: .hold), [.cancel])
-    expect("quirk: Right ⌥ up with ⌥ still set is a release", m.handle(flags(.rightOption, Flags.leftOption, at: 1.1), mode: .hold), [])
+    expect("quirk: Left ⌥ joining doesn't cancel", m.handle(flags(.leftOption, Flags.bothOptions, at: 1), mode: .hold), [])
+    expect("quirk: Right ⌥ up with ⌥ still set is a release", m.handle(flags(.rightOption, Flags.leftOption, at: 1.1), mode: .hold), [.end])
     _ = m.handle(flags(.leftOption, Flags.none, at: 1.2), mode: .hold)
     _ = m.handle(flags(.rightOption, Flags.rightOption, at: 2), mode: .hold)
     expect("quirk: the next hold begins (release was seen)", m.advance(to: 2 + delay), .begin)
@@ -231,14 +277,21 @@ do {
 
 // A missed release (the tap was briefly disabled, secure input) must not
 // leave the machine thinking the key is still down forever: the next event
-// without the modifier's bit shows it's up.
+// without the modifier's bit shows it's up, and the recording ends as the
+// release would have ended it.
 do {
     var m = Machine(key: .rightOption)
     _ = m.handle(flags(.rightOption, Flags.rightOption, at: 0), mode: .hold)
     _ = m.advance(to: delay)
-    expect("quirk: a key without ⌥ after a lost release cancels", m.handle(keyDown(letterA, Flags.none, at: 5), mode: .hold), [.cancel])
+    expect("quirk: a key without ⌥ after a lost release ends", m.handle(keyDown(letterA, Flags.none, at: 5), mode: .hold), [.end])
     _ = m.handle(flags(.rightOption, Flags.rightOption, at: 6), mode: .hold)
     expect("quirk: and the next press works", m.advance(to: 6 + delay), .begin)
+
+    var n = Machine(key: .rightOption)
+    _ = n.handle(flags(.rightOption, Flags.rightOption, at: 0), mode: .hold)
+    _ = n.advance(to: delay)
+    expect("quirk: ⌘ going down with no ⌥ left after a lost release ends",
+           n.handle(flags(.leftCommand, Flags.leftCommand, at: 5), mode: .hold), [.end])
 }
 
 // Clicking with the modifier held (⌥-click) inside the delay is a click, not
