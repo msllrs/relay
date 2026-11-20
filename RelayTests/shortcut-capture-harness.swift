@@ -120,6 +120,125 @@ do {
     expect("⌘ ⌘ records a double-tap shortcut", captured == .doubleTap(.command))
 }
 
+// Pressing and releasing a single modifier records it, side and all, once
+// the double-tap window has passed without a second press.
+func modifierEvent(_ key: ModifierKey, down: Bool, at t: TimeInterval, extra: UInt64 = 0, in window: NSWindow) -> NSEvent {
+    let raw = (down ? key.genericMask | (key.deviceMask ?? 0) : 0) | extra | 0x100
+    return NSEvent.keyEvent(
+        with: .flagsChanged, location: .zero, modifierFlags: NSEvent.ModifierFlags(rawValue: UInt(raw)),
+        timestamp: t, windowNumber: window.windowNumber, context: nil, characters: "",
+        charactersIgnoringModifiers: "", isARepeat: false, keyCode: key.rawValue
+    )!
+}
+func waitPastDoubleTapWindow() {
+    RunLoop.main.run(until: Date().addingTimeInterval(ModifierDoubleTapDetector.window + 0.15))
+}
+func loneRecorder() -> (NSWindow, ShortcutCaptureNSView, () -> [KeyboardShortcutModel]) {
+    let window = makeWindow()
+    let view = ShortcutCaptureNSView()
+    view.allowsLoneModifier = true
+    var captured: [KeyboardShortcutModel] = []
+    view.onCapture = { captured.append($0) }
+    window.contentView?.addSubview(view)
+    spinRunLoop()
+    return (window, view, { captured })
+}
+
+do {
+    let (window, view, captured) = loneRecorder()
+    view.flagsChanged(with: modifierEvent(.rightOption, down: true, at: 0, in: window))
+    view.flagsChanged(with: modifierEvent(.rightOption, down: false, at: 0.1, in: window))
+    expect("lone Right ⌥ waits out the double-tap window", captured().isEmpty)
+    waitPastDoubleTapWindow()
+    expect("lone Right ⌥ is recorded", captured() == [.loneModifier(.rightOption)])
+}
+
+do {
+    let (window, view, captured) = loneRecorder()
+    view.flagsChanged(with: modifierEvent(.leftCommand, down: true, at: 0, in: window))
+    view.flagsChanged(with: modifierEvent(.leftCommand, down: false, at: 0.1, in: window))
+    waitPastDoubleTapWindow()
+    expect("lone Left ⌘ is recorded as the left side", captured() == [.loneModifier(.leftCommand)])
+}
+
+do {
+    let (window, view, captured) = loneRecorder()
+    view.flagsChanged(with: modifierEvent(.function, down: true, at: 0, in: window))
+    view.flagsChanged(with: modifierEvent(.function, down: false, at: 0.1, in: window))
+    waitPastDoubleTapWindow()
+    expect("lone fn is recorded", captured() == [.loneModifier(.function)])
+}
+
+// Double-tapping still records a double-tap, with no lone capture after.
+do {
+    let (window, view, captured) = loneRecorder()
+    view.flagsChanged(with: modifierEvent(.leftCommand, down: true, at: 0, in: window))
+    view.flagsChanged(with: modifierEvent(.leftCommand, down: false, at: 0.1, in: window))
+    view.flagsChanged(with: modifierEvent(.leftCommand, down: true, at: 0.2, in: window))
+    expect("⌘ ⌘ still records a double-tap", captured() == [.doubleTap(.command)])
+    waitPastDoubleTapWindow()
+    expect("…and nothing else", captured() == [.doubleTap(.command)])
+}
+
+// A combination records as today; the modifier pressed for it isn't lone.
+do {
+    let (window, view, captured) = loneRecorder()
+    view.flagsChanged(with: modifierEvent(.rightOption, down: true, at: 0, in: window))
+    view.keyDown(with: keyEvent(keyCode: 49, flags: .option, in: window))
+    view.flagsChanged(with: modifierEvent(.rightOption, down: false, at: 0.2, in: window))
+    waitPastDoubleTapWindow()
+    expect("⌥Space records the chord only",
+           captured() == [KeyboardShortcutModel(keyCode: 49, modifiers: NSEvent.ModifierFlags.option.rawValue)])
+}
+
+// Two modifiers pressed together are the start of a chord, not a lone key.
+do {
+    let (window, view, captured) = loneRecorder()
+    view.flagsChanged(with: modifierEvent(.leftCommand, down: true, at: 0, in: window))
+    view.flagsChanged(with: modifierEvent(.leftShift, down: true, at: 0.05, extra: EventFlagMask.command | EventFlagMask.leftCommand, in: window))
+    view.flagsChanged(with: modifierEvent(.leftShift, down: false, at: 0.1, extra: EventFlagMask.command | EventFlagMask.leftCommand, in: window))
+    view.flagsChanged(with: modifierEvent(.leftCommand, down: false, at: 0.15, in: window))
+    waitPastDoubleTapWindow()
+    expect("⌘⇧ pressed and released records nothing", captured().isEmpty)
+
+    // A bare key typed first doesn't stop the next lone tap from counting.
+    view.keyDown(with: keyEvent(keyCode: 0, flags: [], in: window))
+    view.flagsChanged(with: modifierEvent(.rightShift, down: true, at: 1, in: window))
+    view.flagsChanged(with: modifierEvent(.rightShift, down: false, at: 1.1, in: window))
+    waitPastDoubleTapWindow()
+    expect("then a lone Right ⇧ is recorded", captured() == [.loneModifier(.rightShift)])
+}
+
+// Esc after a lone tap cancels it; leaving the window drops it too.
+do {
+    let (window, view, captured) = loneRecorder()
+    view.flagsChanged(with: modifierEvent(.rightOption, down: true, at: 0, in: window))
+    view.flagsChanged(with: modifierEvent(.rightOption, down: false, at: 0.1, in: window))
+    view.keyDown(with: keyEvent(keyCode: 53, flags: [], in: window))
+    waitPastDoubleTapWindow()
+    expect("Esc drops a pending lone modifier", captured().isEmpty)
+
+    view.flagsChanged(with: modifierEvent(.rightOption, down: true, at: 1, in: window))
+    view.flagsChanged(with: modifierEvent(.rightOption, down: false, at: 1.1, in: window))
+    view.removeFromSuperview()
+    waitPastDoubleTapWindow()
+    expect("closing the recorder drops a pending lone modifier", captured().isEmpty)
+}
+
+// The annotation recorder doesn't take lone modifiers.
+do {
+    let window = makeWindow()
+    let view = ShortcutCaptureNSView()
+    var captured: [KeyboardShortcutModel] = []
+    view.onCapture = { captured.append($0) }
+    window.contentView?.addSubview(view)
+    spinRunLoop()
+    view.flagsChanged(with: modifierEvent(.rightOption, down: true, at: 0, in: window))
+    view.flagsChanged(with: modifierEvent(.rightOption, down: false, at: 0.1, in: window))
+    waitPastDoubleTapWindow()
+    expect("lone modifiers are off unless allowed", captured.isEmpty)
+}
+
 if failures > 0 {
     print("\n\(failures) failure(s)")
     exit(1)
