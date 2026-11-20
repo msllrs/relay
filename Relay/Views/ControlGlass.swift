@@ -80,8 +80,8 @@ extension View {
         modifier(ControlGlass(shape: shape, isHighlighted: isHighlighted, tint: tint, quiet: quiet))
     }
 
-    /// The panel's control surface in its usual rounded rectangle.
+    /// The panel's control surface in its usual capsule.
     func controlGlass(isHighlighted: Bool = false, tint: Color? = nil, quiet: Bool = false) -> some View {
-        controlGlass(RoundedRectangle(cornerRadius: PanelStyle.ControlGlass.cornerRadius), isHighlighted: isHighlighted, tint: tint, quiet: quiet)
+        controlGlass(Capsule(style: .continuous), isHighlighted: isHighlighted, tint: tint, quiet: quiet)
     }
 }

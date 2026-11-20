@@ -63,9 +63,8 @@ enum PanelStyle {
     /// `.clear` mode, and the `glass` window style's `headerControls` entries of
     /// `SurfaceDefaults.json`), with Relay's own shape and hover step.
     enum ControlGlass {
-        /// Relay's control shape: 36pt tall, a 10pt corner.
+        /// Relay's control shape: 36pt tall, fully rounded (a capsule).
         static let height: CGFloat = 36
-        static let cornerRadius: CGFloat = 10
 
         /// Lilt's `.clear` mode: the less frosted glass, more of what's behind (over the panel's
         /// own glass, the page).
