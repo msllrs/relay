@@ -34,6 +34,11 @@
 // (e) animated moves: on every frame the window is as tall as the content being drawn, within
 //     max(2pt, 4% of the change). The window leading or trailing the content shows as bare glass
 //     under the page, or the page cut off.
+// (f) on every frame the content's top is at the window's top, within half a point. The page
+//     morph in the app opened on a blank sheet of glass: the hosting view, pinned taller than the
+//     content for the move, centres SwiftUI's animating root in itself (it never stretches to fill
+//     it), so the content dropped half the move's height below the window's top at once, slid
+//     back up as it grew, and slid down out of sight as it shrank.
 
 import AppKit
 import SwiftUI
@@ -50,14 +55,31 @@ final class Model: ObservableObject {
 @MainActor
 final class ContentProbeView: NSView {
     static var height: CGFloat = 0
+    /// How far below the window's top edge the content's top is drawn.
+    static var top: CGFloat = 0
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         Self.height = newSize.height
+        recordTop()
     }
+    override func setFrameOrigin(_ newOrigin: NSPoint) {
+        super.setFrameOrigin(newOrigin)
+        recordTop()
+    }
+    /// Read when sampled as well: the hosting view moving the content moves no frame of this view.
+    func recordTop() {
+        guard let window else { return }
+        Self.top = window.frame.height - convert(bounds, to: nil).maxY
+    }
+    static weak var current: ContentProbeView?
 }
 
 struct ContentProbe: NSViewRepresentable {
-    func makeNSView(context: Context) -> ContentProbeView { ContentProbeView() }
+    func makeNSView(context: Context) -> ContentProbeView {
+        let view = ContentProbeView()
+        ContentProbeView.current = view
+        return view
+    }
     func updateNSView(_ nsView: ContentProbeView, context: Context) {}
 }
 
@@ -90,6 +112,7 @@ struct Sample {
     var time: CFTimeInterval
     var window: NSRect
     var content: CGFloat
+    var contentTop: CGFloat
 }
 
 /// Records what each run loop pass leaves committed, one sample per display frame.
@@ -120,7 +143,9 @@ final class Sampler: NSObject {
 
     private func record() {
         guard recording else { return }
-        let sample = Sample(frameIndex: frameIndex, time: CACurrentMediaTime(), window: panel.frame, content: ContentProbeView.height)
+        ContentProbeView.current?.recordTop()
+        let sample = Sample(frameIndex: frameIndex, time: CACurrentMediaTime(), window: panel.frame, content: ContentProbeView.height,
+                            contentTop: ContentProbeView.top)
         if let last = samples.last, last.frameIndex == frameIndex {
             samples[samples.count - 1] = sample
         } else {
@@ -199,7 +224,8 @@ struct Harness {
                 print("--- \(move.name): \(start.height) -> \(end.height)")
                 let t0 = samples.first?.time ?? 0
                 for s in samples {
-                    print(String(format: "  %6.1fms window %6.1f content %6.1f top %6.1f", (s.time - t0) * 1000, s.window.height, s.content, s.window.maxY))
+                    print(String(format: "  %6.1fms window %6.1f content %6.1f top %6.1f content top %6.1f",
+                                 (s.time - t0) * 1000, s.window.height, s.content, s.window.maxY, s.contentTop))
                 }
             }
             guard abs(delta) > 20 else {
@@ -255,6 +281,11 @@ struct Harness {
                              worst.window, worst.content, worst.gap > 0 ? "+" : "", worst.gap,
                              abs(worst.gap) / abs(delta) * 100, tolerance))
             }
+
+            // (f) the content hangs from the window's top
+            let worstTop = samples.map(\.contentTop).max { abs($0) < abs($1) } ?? 0
+            check("\(move.name): the content's top stays at the window's top", abs(worstTop) <= 0.5,
+                  String(format: "content drawn %.1fpt below the window's top", worstTop))
             settle(0.2)
         }
 
