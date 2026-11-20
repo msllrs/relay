@@ -367,6 +367,9 @@ final class AppState: ObservableObject {
     /// promptly after the user grants permission.
     func refreshAccessibilityStatus() {
         accessibilityNotGranted = !AXIsProcessTrusted()
+        if !accessibilityNotGranted {
+            hotkeyManager?.retryLoneModifierTapIfNeeded()
+        }
     }
 
     /// Refresh the input-device list on hotplug. If the selected device
@@ -1011,6 +1014,15 @@ final class AppState: ObservableObject {
         writeToClipboard(text)
         if AXIsProcessTrusted() {
             autoPasteToFocusedInput()
+        }
+    }
+
+    /// Another key was pressed while holding a lone-modifier shortcut, so it
+    /// was being used as a modifier: drop the recording that hold started,
+    /// as Esc would (what was said is still kept in capture history).
+    func cancelLoneModifierHold() {
+        withAnimation(.easeInOut(duration: 0.25)) {
+            cancelDictation()
         }
     }
 

@@ -82,6 +82,12 @@ final class HotkeyManager {
     /// Double-tap shortcuts can't go through Carbon; these watch flagsChanged instead.
     private var dictationDoubleTap: ModifierDoubleTapMonitor?
     private var annotateDoubleTap: ModifierDoubleTapMonitor?
+    /// A lone-modifier dictation shortcut (Right ⌥, fn, …) can't go through
+    /// Carbon either; this watches every key from a pass-through event tap.
+    private var dictationLoneModifier: LoneModifierHotkeyMonitor?
+    /// Push-to-talk's release handler while a lone-modifier hold is
+    /// recording; the monitor's `.end` calls it in place of a keyUp monitor.
+    private var loneModifierRelease: (@MainActor () -> Void)?
     /// False during init so a launch with Accessibility denied only shows the
     /// settings banner; a user-initiated shortcut change may open System Settings.
     private var didFinishLaunch = false
@@ -188,6 +194,18 @@ final class HotkeyManager {
             hotkeyLog.notice("Double-tap monitor installed for dictation")
             return
         }
+        if let key = currentShortcut.loneModifierKey {
+            let monitor = LoneModifierHotkeyMonitor(
+                key: key,
+                mode: { [weak self] in self?.loneModifierMode ?? .toggle },
+                onAction: { [weak self] action in self?.handleLoneModifier(action) }
+            )
+            dictationLoneModifier = monitor
+            let started = monitor.start()
+            detectAccessibilityBrokenIfNeeded(globalMonitor: started ? monitor : nil, redirectIfDenied: didFinishLaunch)
+            hotkeyLog.notice("Lone-modifier tap \(started ? "installed" : "unavailable") for dictation")
+            return
+        }
         let carbonMods = carbonModifiers(from: currentShortcut.modifierFlags)
         var ref: EventHotKeyRef?
         let status = RegisterEventHotKey(
@@ -211,6 +229,41 @@ final class HotkeyManager {
         hotKeyRef = nil
         dictationDoubleTap?.stop()
         dictationDoubleTap = nil
+        dictationLoneModifier?.stop()
+        dictationLoneModifier = nil
+    }
+
+    /// Hold when the key's release should end the recording it starts: push-
+    /// to-talk is on, the shortcut dictates, and nothing is recording yet. A
+    /// recording started some other way (the pill, a URL) is stopped with a
+    /// tap, as a chord would stop it with one press.
+    private var loneModifierMode: LoneModifierHotkeyMachine.Mode {
+        guard let appState, appState.pushToTalk, appState.hotkeyStartsDictation,
+              !appState.voiceManager.isRecording else { return .toggle }
+        return .hold
+    }
+
+    private func handleLoneModifier(_ action: LoneModifierHotkeyMachine.Action) {
+        switch action {
+        case .begin, .toggle:
+            appState?.hotkeyTriggered()
+        case .end:
+            loneModifierRelease?()
+        case .cancel:
+            // Only a recording this hold started, and only once: Esc may
+            // already have cancelled it (its tap swallows the Esc first),
+            // which clears the release handler.
+            guard loneModifierRelease != nil else { return }
+            appState?.cancelLoneModifierHold()
+        }
+    }
+
+    /// The lone-modifier tap can't be created without Accessibility, and
+    /// nothing else retries it. Called when the grant is re-checked.
+    func retryLoneModifierTapIfNeeded() {
+        guard !isSuspended, currentShortcut.isLoneModifier,
+              dictationLoneModifier?.isRunning != true else { return }
+        registerCarbonHotKey()
     }
 
     /// Registers the standalone annotation Carbon hotkey. Does not require accessibility.
@@ -286,7 +339,8 @@ final class HotkeyManager {
     /// Local monitors do not require accessibility.
     private func installLocalMonitor() {
         removeLocalMonitor()
-        guard !currentShortcut.isDoubleTap else { return }
+        // Neither has a key to match; their monitors see Relay's own events.
+        guard !currentShortcut.isDoubleTap, !currentShortcut.isLoneModifier else { return }
         let keyCode = currentShortcut.keyCode
         let modifierFlags = currentShortcut.modifierFlags
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -375,6 +429,13 @@ final class HotkeyManager {
     func startKeyUpMonitor(onKeyUp: @escaping @MainActor () -> Void) {
         stopKeyUpMonitor()
 
+        // Lone modifier: its own monitor already tracks the hold and reports
+        // the release (or a cancelling keystroke).
+        if currentShortcut.isLoneModifier {
+            loneModifierRelease = onKeyUp
+            return
+        }
+
         // Double-tap shortcut: "release" is the modifier lifting after the
         // second press, which arrives as flagsChanged rather than keyUp.
         if let modifier = currentShortcut.doubleTapModifier {
@@ -449,6 +510,7 @@ final class HotkeyManager {
     }
 
     func stopKeyUpMonitor() {
+        loneModifierRelease = nil
         if let globalKeyUpMonitor { NSEvent.removeMonitor(globalKeyUpMonitor) }
         if let localKeyUpMonitor { NSEvent.removeMonitor(localKeyUpMonitor) }
         globalKeyUpMonitor = nil
