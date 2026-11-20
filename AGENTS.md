@@ -44,7 +44,13 @@ open ".build/Relay Dev.app"
 - **SettingsView** — settings page, dictionary editor, capture history, shortcut recorder
 - **PromptPillView** — idle "press <shortcut>" pill that becomes the stop button and waveform while recording
 - **TranscriptionTextView** — transcript with inline `[ref:N]` chips (**RefChipView**: hover preview, ⌥-click to remove)
-- **RecordingOverlayView** — floating recording indicator below the menu bar icon
+- **RecordingOverlayView** — floating recording indicator, next to the focused app's text cursor or below the menu bar icon (`recordingOverlayPosition`)
+
+### Next to Text (recording overlay placement)
+Ported from Voiced (MIT, Eric Zakariasson). `FocusedTextLookup` asks the app being typed into, off the main thread with a 0.1 s timeout per call, where its caret is (`FocusedTextLocator`); `RecordingOverlayPlacement` turns that into a place (caret → field → window → under the status item), tested in `recording-overlay-placement-harness.swift` and `focused-text-locator-harness.swift`. Rules a change must keep:
+- **Read positions only**: the focused element, the selected range's location/length, the bounds for that range (or the text-marker equivalent), element and window position/size. Never a value, selected text, string for a range or title.
+- **Write nothing to another app.** Never set `AXManualAccessibility` or `AXEnhancedUserInterface`: they tell the app a screen reader is present, and VS Code-based editors (Cursor) change behaviour. Chromium/Electron apps get one role read (`readApplicationRole`) that switches their tree on, once per run, only when they gave no focused element (`AccessibilityWake`).
+- **Ask only with Next to Text on**, and use the answer to place the overlay only: never stored, sent or logged.
 
 ## Concurrency
 - All UI/state types are `@MainActor`
@@ -60,6 +66,7 @@ open ".build/Relay Dev.app"
 - `hotkeyStartsDictation` — hotkey starts recording instead of just toggling monitoring
 - `selectedSpeechEngine` — native/whisperKit/parakeet
 - `customKeyboardShortcut` — JSON-encoded `KeyboardShortcutModel`
+- `recordingOverlayPosition` — nextToText (default) / underMenuBarIcon
 
 ## Tests
 - `Scripts/run-harnesses.sh` runs every standalone harness in `RelayTests/*-harness.swift` (each names the sources it needs in its header); pass harness paths to run a subset
