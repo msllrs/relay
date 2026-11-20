@@ -28,8 +28,9 @@
 //     (within `Limit.gap`): less is the footer cut off by a window lagging the content, more is
 //     bare glass under it;
 // (c) the window's top never moves, and its height never reverses mid-move.
-// A frame where the pill or footer is fading (a transition) doesn't match well enough to place it
-// and is skipped.
+// A footer on its way in or out (the page's content transition) is skipped: SwiftUI draws a view
+// it's removing where it was laid out, fading, while the page shrinks from under it, so the window
+// passes over it as production's popover does over the same content.
 //
 // Not named *-harness.swift, so Scripts/run-harnesses.sh leaves it out: it drives the user's real
 // app and menu bar, which a harness run shouldn't. panel-resize-easing-harness covers the panel's
@@ -53,8 +54,12 @@ enum Limit {
     static let slide = 1.5
     /// How far the footer's margin above the window's bottom may stray from its rest value.
     static let gap = 2
-    /// A match this poor (mean luminance difference) is something else, or a fade: skipped.
-    static let goodMatch = 6.0
+    /// A footer matching worse than this (mean luminance difference) isn't drawn whole: it's fading
+    /// in or out, or it's something else. Skipped (see (b)).
+    static let wholeMatch = 1.5
+    /// For a step that brings the footer in or takes it away: only the footer as it rests, before
+    /// it starts to fade or once it has.
+    static let restingMatch = 0.5
     /// The pill matched at an offset with an error under this is the pill moved, even though some
     /// of its look changed (a hover, a fade).
     static let movedMatch = 30.0
@@ -162,7 +167,8 @@ func setReduceMotion(_ on: Bool) -> Bool {
         for _ in 0..<50 where NSWorkspace.shared.accessibilityDisplayShouldReduceMotion != on { pump(0.1) }
     }
     NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.systempreferences").first?.terminate()
-    pump(0.5)
+    // System Settings quitting hands the front to another app, which can take a moment.
+    pump(1.5)
     return wasOn != on
 }
 
@@ -416,9 +422,10 @@ func analyse(_ name: String, frames: [Frame], region: CGRect) {
         }
         if let footer, let footerFrame, let reference = template(of: footerFrame, rect: footer, region: region) {
             let restGap = footerFrame.bottom - Int(footer.maxY)
+            let threshold = mark.footer != nil && next?.footer != nil ? Limit.wholeMatch : Limit.restingMatch
             for frame in segment {
                 let match = locate(reference.rows, at: reference.row, in: frame, range: 300)
-                guard match.error < Limit.goodMatch else { continue }
+                guard match.error < threshold else { continue }
                 matchedFooterFrames += 1
                 let gap = frame.bottom - (Int(footer.maxY) + match.offset)
                 if abs(gap - restGap) > abs(worstGap.gap - worstGap.rest) { worstGap = (gap, restGap, step) }
@@ -490,6 +497,10 @@ while started.wait(timeout: .now()) == .timedOut { pump(0.01) }
 pump(0.3)
 
 for name in cases {
+    if windowFrame() == nil {
+        pressStatusItem()
+        pump(1.2)
+    }
     marks = []
     _ = recorder.take()
     run(name)
