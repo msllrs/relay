@@ -1017,9 +1017,10 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// Another key was pressed while holding a lone-modifier shortcut, so it
-    /// was being used as a modifier: drop the recording that hold started,
-    /// as Esc would (what was said is still kept in capture history).
+    /// A lone-modifier hold's key state was lost (its tap was switched off or
+    /// removed mid-hold), so its release will never be seen: drop the
+    /// recording that hold started, as Esc would (what was said is still kept
+    /// in capture history). Keys typed during a hold never land here.
     func cancelLoneModifierHold() {
         withAnimation(.easeInOut(duration: 0.25)) {
             cancelDictation()

@@ -250,9 +250,10 @@ final class HotkeyManager {
         case .end:
             loneModifierRelease?()
         case .cancel:
-            // Only a recording this hold started, and only once: Esc may
-            // already have cancelled it (its tap swallows the Esc first),
-            // which clears the release handler.
+            // The hold's key state was lost (tap switched off, monitor
+            // stopped) — keys typed mid-hold never cancel. Only a recording
+            // this hold started, and only once: Esc may already have
+            // cancelled it, which clears the release handler.
             guard loneModifierRelease != nil else { return }
             appState?.cancelLoneModifierHold()
         }
@@ -430,7 +431,7 @@ final class HotkeyManager {
         stopKeyUpMonitor()
 
         // Lone modifier: its own monitor already tracks the hold and reports
-        // the release (or a cancelling keystroke).
+        // the release (or a lost hold).
         if currentShortcut.isLoneModifier {
             loneModifierRelease = onKeyUp
             return

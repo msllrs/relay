@@ -25,7 +25,7 @@ open ".build/Relay Dev.app"
 - **ClipboardMonitor** (`Services/ClipboardMonitor.swift`) — polls `NSPasteboard` every 0.5s, deduplicates against last item
 - **PromptComposer** (`Services/PromptComposer.swift`) — generates XML-tagged prompt from task + items
 - **HotkeyManager** (`Services/HotkeyManager.swift`) — customizable global keyboard shortcut via `NSEvent` monitors
-- **LoneModifierHotkeyMonitor** (`Services/LoneModifierHotkeyMonitor.swift`) — a single side-specific modifier (Right ⌥, fn, …) as the dictation shortcut: a pass-through `EventTap` feeds `LoneModifierHotkeyMachine` (hold past 250ms to talk, other keys cancel, clean tap toggles with push-to-talk off); ported from Voiced (MIT)
+- **LoneModifierHotkeyMonitor** (`Services/LoneModifierHotkeyMonitor.swift`) — a single side-specific modifier (Right ⌥, fn, …) as the dictation shortcut: a pass-through `EventTap` feeds `LoneModifierHotkeyMachine` (hold past 250ms to talk; other input inside the 250ms spoils it, after that keys pass through and the recording runs to the release, Esc cancels; clean tap toggles with push-to-talk off); ported from Voiced (MIT)
 
 ### Voice
 - **SpeechEngine** (`Voice/SpeechEngine.swift`) — protocol: `startStreaming`, `stopAndTranscribe`, `cancel`, `downloadModel`

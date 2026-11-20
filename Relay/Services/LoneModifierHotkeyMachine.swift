@@ -32,9 +32,12 @@ struct LoneModifierEvent: Equatable, Sendable {
 /// dictating.
 ///
 /// - Hold (push-to-talk): held alone for `holdDelay` begins, release ends.
-///   Anything else inside the delay quietly passes through; a key pressed
-///   once recording cancels it, as in Voiced. Clicks don't cancel a running
-///   recording — capture-on-click relies on them.
+///   Anything else inside the delay quietly passes through and spoils the
+///   hold. Once recording, keys, modifiers and clicks pass through and the
+///   recording carries on until the release: Relay captures while dictating
+///   (⌘⇧4 screenshots, ⌘C into the stack, capture-on-click, a typed note).
+///   Voiced cancels on any key instead; here Esc is the cancel, handled by
+///   Relay's own Esc tap.
 /// - Toggle: a clean press and release toggles. It fires on release, not
 ///   press, because only then is it known nothing was typed with it.
 struct LoneModifierHotkeyMachine: Sendable {
@@ -97,14 +100,15 @@ struct LoneModifierHotkeyMachine: Sendable {
 
         // Every real event reports the modifiers held right now. If ours is
         // missing, its release was lost (the tap was disabled, secure input
-        // hid it): don't stay "down" forever. Clicks are left out — they
-        // never cancel a recording.
+        // hid it): don't stay "down" forever, and end the recording as the
+        // release would have. Other modifiers joining or leaving mid-hold
+        // still carry our bit, so they never land here. Clicks are left out.
         if modifierIsDown, event.kind != .keyUp, event.kind != .mouseDown,
            event.flags & key.genericMask == 0 {
             let wasActive = isActive
             modifierIsDown = false
             state = .idle
-            return wasActive ? [.cancel] : []
+            return wasActive ? [.end] : []
         }
 
         switch (event.kind, state) {
@@ -123,8 +127,8 @@ struct LoneModifierHotkeyMachine: Sendable {
             state = .spoiled
             return []
         case (_, .active):
-            state = .spoiled
-            return [.cancel]
+            // A screenshot, a copy, a note: let it through and keep going.
+            return []
         default:
             return []
         }
@@ -139,6 +143,7 @@ struct LoneModifierHotkeyMachine: Sendable {
 
     /// Forget all key state, e.g. when the tap was switched off and events
     /// may have been missed. Returns `.cancel` when a hold was in progress.
+    /// (`.cancel` comes only from here: nothing typed during a hold cancels.)
     mutating func reset() -> Action? {
         let wasActive = isActive
         state = .idle
