@@ -186,6 +186,19 @@ struct Harness {
         check("wake: not a native app", !AccessibilityWake.isCalledFor(kind: .other, focusResult: AccessibilityWake.noFocusedElement))
         check("wake: not an app of unknown kind", !AccessibilityWake.isCalledFor(kind: .unknown, focusResult: AccessibilityWake.noFocusedElement))
 
+        // MARK: Web content's box for a collapsed selection
+
+        // Slack's empty composer answers the text-marker question for its caret with the whole
+        // line, 1492pt wide; the caret is at the box's leading edge.
+        do {
+            let line = CGRect(x: 274, y: 62, width: 1492, height: 16)
+            let caret = FocusedTextLocator.insertionPoint(markerBox: line, selectionLength: 0)
+            check("marker box: a collapsed selection is a caret at the box's start", caret == CGRect(x: 274, y: 62, width: 0, height: 16), describe(caret))
+            let selected = FocusedTextLocator.insertionPoint(markerBox: line, selectionLength: 5)
+            check("marker box: a selection keeps its box", selected == line, describe(selected))
+            let unknown = FocusedTextLocator.insertionPoint(markerBox: line, selectionLength: nil)
+            check("marker box: without a numeric selection the box is kept", unknown == line, describe(unknown))
+        }
         check("kind: Electron from its frameworks", AppKind.of(frameworks: ["Electron Framework.framework", "Squirrel.framework"]) == .electron)
         check("kind: Chrome from its frameworks", AppKind.of(frameworks: ["Google Chrome Framework.framework"]) == .chromium)
         check("kind: a native app", AppKind.of(frameworks: ["Sparkle.framework"]) == .other)

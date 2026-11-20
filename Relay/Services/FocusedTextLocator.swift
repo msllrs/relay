@@ -140,7 +140,8 @@ enum FocusedTextLocator {
                 var result: CFTypeRef?
                 if AXUIElementCopyParameterizedAttributeValue(element, "AXBoundsForTextMarkerRange" as CFString, markers, &result) == .success,
                    let rect = rect(result), rect.height > 0 {
-                    answer.geometry.insertionPoint = .init(rect: screenRect(rect), mayBeOneLineUp: true)
+                    let caret = insertionPoint(markerBox: rect, selectionLength: selection?.length)
+                    answer.geometry.insertionPoint = .init(rect: screenRect(caret), mayBeOneLineUp: true)
                 }
             }
         }
@@ -151,6 +152,15 @@ enum FocusedTextLocator {
             answer.geometry.field = screenRect(frame)
         }
         return true
+    }
+
+    /// The caret from web content's box for the selected marker range. A collapsed selection
+    /// has no width, but Chromium can answer for it with a wide box: in Slack's empty composer,
+    /// the whole 1492pt line. Centring on that put the overlay mid-box, away from the caret at
+    /// its leading edge. A selection, or one of unknown length, keeps its box.
+    static func insertionPoint(markerBox box: CGRect, selectionLength: Int?) -> CGRect {
+        guard selectionLength == 0 else { return box }
+        return CGRect(x: box.minX, y: box.minY, width: 0, height: box.height)
     }
 
     // MARK: - Unpacking
