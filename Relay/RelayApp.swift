@@ -21,6 +21,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var dotLayer: CALayer?
     private var dotGeneration = 0
     private var overlayController: RecordingOverlayController?
+    #if DEBUG
+    /// Production's popover in place of the panel, to measure against (see `ReferencePopover`).
+    private var referencePopover: ReferencePopover?
+    #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // didSet observers don't fire during AppState.init, so apply the
@@ -58,6 +62,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // read on every dismissal, so toggling it applies while the panel is open.
         panel = MenuBarPanelController(content: MenuBarPopover().environmentObject(appState))
         panel.isPinned = { [weak self] in self?.appState.pinPopover ?? false }
+        #if DEBUG
+        if ReferencePopover.isRequested { referencePopover = ReferencePopover(appState: appState) }
+        #endif
         panel.onDidShow = { [weak self] in self?.panelDidShow() }
         panel.onDidClose = { [weak self] reason in self?.panelDidClose(reason) }
 
@@ -79,7 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .removeDuplicates()
             .sink { [weak self] isRecording in
                 guard let self, let button = self.statusItem.button else { return }
-                if isRecording && self.appState.showRecordingOverlay && !self.panel.isShown {
+                if isRecording && self.appState.showRecordingOverlay && !self.menuIsShown {
                     self.overlayController?.show(below: button)
                 } else {
                     self.overlayController?.hide()
@@ -91,7 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .removeDuplicates()
             .sink { [weak self] showOverlay in
                 guard let self else { return }
-                if self.appState.isRecording && !self.panel.isShown {
+                if self.appState.isRecording && !self.menuIsShown {
                     if showOverlay, let button = self.statusItem.button {
                         self.overlayController?.show(below: button)
                     } else if !showOverlay {
@@ -161,7 +168,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
+    /// Whether the menu bar UI is on screen: the panel, or in a debug build the reference popover.
+    private var menuIsShown: Bool {
+        #if DEBUG
+        if let referencePopover { return referencePopover.isShown }
+        #endif
+        return panel.isShown
+    }
+
     @objc private func togglePanel() {
+        #if DEBUG
+        if let referencePopover, let button = statusItem.button {
+            referencePopover.toggle(from: button)
+            return
+        }
+        #endif
         let isRightClick = NSApp.currentEvent?.type == .rightMouseUp
 
         // Opt-in: left-click toggles recording; right-click keeps opening the

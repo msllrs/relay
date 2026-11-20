@@ -748,6 +748,9 @@ final class AppState: ObservableObject {
         } else if alwaysOnMonitoring {
             startMonitoring()
         }
+        #if DEBUG
+        installTestHooks()
+        #endif
     }
 
     func populateDemoStack() {
@@ -1258,6 +1261,14 @@ final class AppState: ObservableObject {
 
     /// Add an item to the stack, record a ref marker if recording, and flash the badge.
     func addItem(_ item: ClipboardItem) {
+        insertIntoStack(item)
+        notifyItemAdded()
+        recordInHistory(item)
+    }
+
+    /// The stack's half of `addItem`: what the popover shows change. (Also
+    /// driven by the DEBUG test hooks, which leave the capture history alone.)
+    func insertIntoStack(_ item: ClipboardItem) {
         renumberRefsForImpendingEviction()
         let wasEmpty = displayTranscription.isEmpty && !stack.hasNonVoiceItems
         if wasEmpty {
@@ -1268,8 +1279,6 @@ final class AppState: ObservableObject {
             stack.add(item)
         }
         recordRefMarker(for: item.id)
-        notifyItemAdded()
-        recordInHistory(item)
     }
 
     /// Adding to a full stack silently evicts the oldest item; markers already
@@ -1711,7 +1720,13 @@ final class AppState: ObservableObject {
         let newText = frozenTranscription.isEmpty
             ? currentSession
             : frozenTranscription + " " + currentSession
+        showLiveTranscription(newText)
+    }
 
+    /// Shows the live transcription as it streams in: what the popover draws
+    /// while recording. (Also driven by the DEBUG test hooks, which simulate a
+    /// session without the microphone.)
+    func showLiveTranscription(_ newText: String) {
         // Animate the structural transition when content first appears,
         // so the popover height grows smoothly instead of snapping.
         let wasEmpty = displayTranscription.isEmpty
@@ -1827,7 +1842,15 @@ final class AppState: ObservableObject {
             : PromptComposer.compose(items: stack.items, format: promptFormat, voiceNotePosition: voiceNotePosition)
         writeToClipboard(prompt)
         recordOutputInHistory(prompt)
+        showCopied()
+    }
 
+    /// What the popover does once a prompt is copied: the Copied! flash, then
+    /// closing and clearing as set. (Also driven by the DEBUG test hooks, which
+    /// leave the clipboard and the output history alone.)
+    func showCopied(closePopover closePopoverOnCopy: Bool? = nil, clearStack clearStackOnCopy: Bool? = nil) {
+        let closePopoverOnCopy = closePopoverOnCopy ?? self.closePopoverOnCopy
+        let clearStackOnCopy = clearStackOnCopy ?? self.clearStackOnCopy
         flashCopiedConfirmation()
 
         if closePopoverOnCopy {
@@ -1861,3 +1884,92 @@ final class AppState: ObservableObject {
         }
     }
 }
+
+#if DEBUG
+// MARK: - Test hooks
+
+/// Drives the popover's height changes from outside the app, for the live checks in RelayTests
+/// (relay-dev-panel-resize-check.swift): a simulated dictation streaming in, chips added and
+/// removed, the Copied! step. Each goes through the same state the real path sets,
+/// without the microphone, the clipboard or the capture and output histories. Debug builds only.
+///
+/// A distributed notification named `AppState.testHookNotification`, the command as its object
+/// (a sandboxed app receives no user info):
+///   `save` / `restore`  the stack and transcription, put back exactly, unanimated
+///   `clear`             an empty stack, unanimated
+///   `seed-voice-note:<text>`  a stack of one dictation, unanimated
+///   `record-start` / `record-stop`  the recording state as the UI sees it (`isRecording`)
+///   `record-word:<w>`   one more word of the live transcription, as a partial result shows it
+///   `add-chip`          a text capture added to the stack, as `addItem` adds it
+///   `remove-chip`       the last chip removed, as its remove button does
+///   `copied` / `copied-clear`  what Copy Prompt shows once copied, staying open (and clearing)
+extension AppState {
+    static let testHookNotification = Notification.Name("com.msllrs.relay.dev.test-hook")
+
+    private struct TestHookSnapshot {
+        var items: [ClipboardItem]
+        var frozen: String
+        var display: String
+    }
+
+    private static var testHookSnapshot: TestHookSnapshot?
+    private static var testHookPartial = ""
+
+    fileprivate func installTestHooks() {
+        DistributedNotificationCenter.default().addObserver(
+            forName: Self.testHookNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let command = note.object as? String ?? ""
+            MainActor.assumeIsolated { self?.runTestHook(command) }
+        }
+    }
+
+    private func runTestHook(_ command: String) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        switch command {
+        case "save":
+            Self.testHookSnapshot = TestHookSnapshot(items: stack.items, frozen: frozenTranscription, display: displayTranscription)
+        case "restore":
+            guard let saved = Self.testHookSnapshot else { return }
+            withTransaction(transaction) {
+                isRecording = voiceManager.isRecording
+                showCopiedConfirmation = false
+                stack.items = saved.items
+                frozenTranscription = saved.frozen
+                displayTranscription = saved.display
+            }
+        case "clear":
+            withTransaction(transaction) { clearAll() }
+        case let note where note.hasPrefix("seed-voice-note:"):
+            let text = String(note.dropFirst(16))
+            withTransaction(transaction) {
+                clearAll()
+                stack.add(ClipboardItem(contentType: .voiceNote, textContent: text))
+                frozenTranscription = text
+                displayTranscription = text
+            }
+        case "record-start":
+            Self.testHookPartial = ""
+            isRecording = true
+        case "record-stop":
+            isRecording = voiceManager.isRecording
+        case let word where word.hasPrefix("record-word:"):
+            let partial = Self.testHookPartial.isEmpty ? String(word.dropFirst(12)) : Self.testHookPartial + " " + word.dropFirst(12)
+            Self.testHookPartial = partial
+            showLiveTranscription(frozenTranscription.isEmpty ? partial : frozenTranscription + " " + partial)
+        case "add-chip":
+            insertIntoStack(ClipboardItem(contentType: .text, textContent: "Relay test hook capture \(stack.count + 1)"))
+        case "remove-chip":
+            let chips = stack.items.filter { $0.contentType != .voiceNote }.count
+            if chips > 0 { removeRef(chips) }
+        case "copied":
+            showCopied(closePopover: false, clearStack: false)
+        case "copied-clear":
+            showCopied(closePopover: false, clearStack: true)
+        default:
+            NSLog("Unknown test hook: %@", command)
+        }
+    }
+}
+#endif
