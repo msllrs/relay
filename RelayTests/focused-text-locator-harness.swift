@@ -178,11 +178,14 @@ struct Harness {
 
         // MARK: The wake rule
 
-        check("wake: an Electron app with no focused element", AccessibilityWake.isCalledFor(kind: .electron, focusResult: AccessibilityWake.noFocusedElement, alreadyMadeForThisRun: false))
-        check("wake: once per run", !AccessibilityWake.isCalledFor(kind: .chromium, focusResult: AccessibilityWake.noFocusedElement, alreadyMadeForThisRun: true))
-        check("wake: not an app that answered", !AccessibilityWake.isCalledFor(kind: .electron, focusResult: 0, alreadyMadeForThisRun: false))
-        check("wake: not a native app", !AccessibilityWake.isCalledFor(kind: .other, focusResult: AccessibilityWake.noFocusedElement, alreadyMadeForThisRun: false))
-        check("wake: not an app of unknown kind", !AccessibilityWake.isCalledFor(kind: .unknown, focusResult: AccessibilityWake.noFocusedElement, alreadyMadeForThisRun: false))
+        check("wake: an Electron app with no focused element", AccessibilityWake.isCalledFor(kind: .electron, focusResult: AccessibilityWake.noFocusedElement))
+        // Chromium switches the tree off again during a run (seen in Slack), so an app woken
+        // before that says "no focused element" again and needs the read again.
+        check("wake: again whenever a Chromium app has gone quiet", AccessibilityWake.isCalledFor(kind: .chromium, focusResult: AccessibilityWake.noFocusedElement))
+        check("wake: not an app that answered", !AccessibilityWake.isCalledFor(kind: .electron, focusResult: 0))
+        check("wake: not a native app", !AccessibilityWake.isCalledFor(kind: .other, focusResult: AccessibilityWake.noFocusedElement))
+        check("wake: not an app of unknown kind", !AccessibilityWake.isCalledFor(kind: .unknown, focusResult: AccessibilityWake.noFocusedElement))
+
         check("kind: Electron from its frameworks", AppKind.of(frameworks: ["Electron Framework.framework", "Squirrel.framework"]) == .electron)
         check("kind: Chrome from its frameworks", AppKind.of(frameworks: ["Google Chrome Framework.framework"]) == .chromium)
         check("kind: a native app", AppKind.of(frameworks: ["Sparkle.framework"]) == .other)

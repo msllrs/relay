@@ -49,7 +49,7 @@ open ".build/Relay Dev.app"
 ### Next to Text (recording overlay placement)
 Ported from Voiced (MIT, Eric Zakariasson). `FocusedTextLookup` asks the app being typed into, off the main thread with a 0.1 s timeout per call, where its caret is (`FocusedTextLocator`); `RecordingOverlayPlacement` turns that into a place (caret → field → window → under the status item), tested in `recording-overlay-placement-harness.swift` and `focused-text-locator-harness.swift`. Rules a change must keep:
 - **Read positions only**: the focused element, the selected range's location/length, the bounds for that range (or the text-marker equivalent), element and window position/size. Never a value, selected text, string for a range or title.
-- **Write nothing to another app.** Never set `AXManualAccessibility` or `AXEnhancedUserInterface`: they tell the app a screen reader is present, and VS Code-based editors (Cursor) change behaviour. Chromium/Electron apps get one role read (`readApplicationRole`) that switches their tree on, once per run, only when they gave no focused element (`AccessibilityWake`).
+- **Write nothing to another app.** Never set `AXManualAccessibility` or `AXEnhancedUserInterface`: they tell the app a screen reader is present, and VS Code-based editors (Cursor) change behaviour. Chromium/Electron apps get one role read (`readApplicationRole`) that switches their tree on, only when they gave no focused element (`AccessibilityWake`); again whenever they go quiet, since Chromium switches the tree off again during a run.
 - **Ask only with Next to Text on**, and use the answer to place the overlay only: never stored, sent or logged.
 
 ## Concurrency

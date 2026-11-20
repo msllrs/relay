@@ -10,9 +10,10 @@ import AppKit
 /// recording is dropped.
 ///
 /// One exception to "one question": a Chromium or Electron app with its accessibility off has
-/// nothing to say the first time. It gets the role read that switches its tree on (once per run
-/// of the app), is asked again a few times while the recording continues, and the first answer
-/// with a caret or field is handed on as a later answer, so the overlay can move to the text.
+/// nothing to say the first time. It gets the role read that switches its tree on (each time it
+/// has gone quiet, as Chromium switches the tree off again; see `AccessibilityWake`), is asked
+/// again a few times while the recording continues, and the first answer with a caret or field
+/// is handed on as a later answer, so the overlay can move to the text.
 ///
 /// Nothing asked is stored or sent; the geometry only places the overlay.
 @MainActor
@@ -30,9 +31,7 @@ final class FocusedTextLookup {
     private var isActive = false
     /// What each running app is built on, found from its bundle once per run.
     private var kinds: [Run: AppKind] = [:]
-    /// The runs whose accessibility Relay has switched on, so each gets the read once.
-    private var woken: Set<Run> = []
-    /// More apps than anyone runs at once; past it the caches start over.
+    /// More apps than anyone runs at once; past it the cache starts over.
     private static let cacheLimit = 64
 
     /// Asks `app` where its text is. Without the Accessibility permission nothing is asked and
@@ -59,7 +58,8 @@ final class FocusedTextLookup {
 
             // Only bundles in the standard application folders are looked into (see AppKind).
             let kind = knownKind ?? AppKind.of(bundle: bundle)
-            guard await self?.claimWake(of: run, kind: kind, focusResult: answer.focusResult) == true else { return }
+            await self?.remember(kind, of: run)
+            guard AccessibilityWake.isCalledFor(kind: kind, focusResult: answer.focusResult) else { return }
             let began = ContinuousClock.now
             guard FocusedTextLocator.readApplicationRole(pid: pid) == 0 else { return }
 
@@ -90,14 +90,8 @@ final class FocusedTextLookup {
         onAnswer(geometry, isLater)
     }
 
-    /// Remembers the app's kind and says whether the wake read is to be made now; yes at most
-    /// once per run of an app.
-    private func claimWake(of run: Run, kind: AppKind, focusResult: Int32?) -> Bool {
+    private func remember(_ kind: AppKind, of run: Run) {
         if kinds.count >= Self.cacheLimit { kinds.removeAll() }
-        if woken.count >= Self.cacheLimit { woken.removeAll() }
         kinds[run] = kind
-        let isCalledFor = AccessibilityWake.isCalledFor(kind: kind, focusResult: focusResult, alreadyMadeForThisRun: woken.contains(run))
-        if isCalledFor { woken.insert(run) }
-        return isCalledFor
     }
 }

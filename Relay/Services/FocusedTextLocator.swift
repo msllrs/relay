@@ -50,7 +50,8 @@ enum FocusedTextLocator {
     /// Reads the role of the app's own accessibility object (which says "application" for every
     /// app) and throws the answer away. Chromium and Electron apps take the read as the sign of
     /// an assistive app other than VoiceOver and switch on a basic accessibility tree, after
-    /// which they say where their text is. The tree stays on until that app quits.
+    /// which they say where their text is. The tree doesn't stay on for the app's whole run:
+    /// Chromium can switch it off again (see `AccessibilityWake`).
     ///
     /// Returns the accessibility result of the read, 0 for an answer.
     static func readApplicationRole(pid: pid_t) -> Int32 {
@@ -247,9 +248,14 @@ enum AppKind: String, Sendable {
 
 /// When Relay makes the one read it makes for its effect on another app
 /// (`FocusedTextLocator.readApplicationRole`): only for a Chromium or Electron app that said it
-/// has no focused element, and once per run of that app. The tree is built after the read, so
-/// the answer that prompted it stays empty; the app is asked again a few times while recording
-/// continues, and the overlay moves to the text once an answer comes.
+/// has no focused element. The tree is built after the read, so the answer that prompted it
+/// stays empty; the app is asked again a few times while recording continues, and the overlay
+/// moves to the text once an answer comes.
+///
+/// Not once per run of the app: Chromium switches the tree off again on its own. Slack (Electron
+/// 45, Chrome 156) woken at the start of a run answered "no focused element" again minutes
+/// later, and a recording that didn't make the read again found only its window. An app whose
+/// tree is on answers for its focused element, so the read is never repeated while it's on.
 enum AccessibilityWake {
     /// The accessibility result "no value", which such an app answers for its focused element
     /// while its tree is off.
@@ -260,7 +266,7 @@ enum AccessibilityWake {
     /// a second and a half.
     static let askAgainAfter: [Duration] = [150, 300, 500, 750, 1000, 1500].map { .milliseconds($0) }
 
-    static func isCalledFor(kind: AppKind, focusResult: Int32?, alreadyMadeForThisRun: Bool) -> Bool {
-        (kind == .electron || kind == .chromium) && focusResult == noFocusedElement && !alreadyMadeForThisRun
+    static func isCalledFor(kind: AppKind, focusResult: Int32?) -> Bool {
+        (kind == .electron || kind == .chromium) && focusResult == noFocusedElement
     }
 }
