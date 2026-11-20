@@ -283,9 +283,17 @@ else
         codesign --force --sign "$SIGNING_IDENTITY" \
             --entitlements /tmp/relay-entitlements.plist "$APP_DIR/MacOS/Relay"
     else
-        echo "WARNING: Developer ID cert not found — falling back to ad-hoc (Screen Recording grant may not persist)"
+        echo "WARNING: Developer ID cert not found — falling back to ad-hoc"
+        # An ad-hoc signature's designated requirement is its code hash, which
+        # changes every build, so TCC refuses the Accessibility grant for every
+        # build after the one it was given to ("Failed to match existing code
+        # requirement"): Next to Text and auto-paste silently stop working.
+        # Requiring only the bundle identifier keeps one grant across rebuilds.
+        # A grant made for a build without this still names that build's hash:
+        # remove Relay Dev from Accessibility and add it again once.
         codesign --force --sign - "$APP_DIR/MacOS/relay-mcp-server"
-        codesign --force --sign - --entitlements /tmp/relay-entitlements.plist "$APP_DIR/MacOS/Relay"
+        codesign --force --sign - -r="designated => identifier \"$BUNDLE_ID\"" \
+            --entitlements /tmp/relay-entitlements.plist "$APP_DIR/MacOS/Relay"
     fi
     codesign --verify --verbose=2 "$APP_DIR/MacOS/Relay" || echo "WARNING: signature verification failed"
 
