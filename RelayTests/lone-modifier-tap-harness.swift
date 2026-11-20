@@ -95,94 +95,97 @@ func run(_ seconds: TimeInterval) {
     RunLoop.main.run(until: Date().addingTimeInterval(seconds))
 }
 
-var mode = LoneModifierHotkeyMachine.Mode.hold
-var actions: [LoneModifierHotkeyMachine.Action] = []
-let monitor = LoneModifierHotkeyMonitor(key: .rightOption, mode: { mode }) { actions.append($0) }
-guard monitor.start() else {
-    print("FAIL could not create the hotkey tap (grant the terminal Accessibility)")
-    exit(1)
-}
-let rightOption = ModifierKey.rightOption
-let optionHeld = rightOption.genericMask | rightOption.deviceMask!
-let hold = LoneModifierHotkeyMachine.holdDelay
+// The monitor is main-actor bound, like the rest of HotkeyManager.
+MainActor.assumeIsolated {
+    var mode = LoneModifierHotkeyMachine.Mode.hold
+    var actions: [LoneModifierHotkeyMachine.Action] = []
+    let monitor = LoneModifierHotkeyMonitor(key: .rightOption, mode: { mode }) { actions.append($0) }
+    guard monitor.start() else {
+        print("FAIL could not create the hotkey tap (grant the terminal Accessibility)")
+        exit(1)
+    }
+    let rightOption = ModifierKey.rightOption
+    let optionHeld = rightOption.genericMask | rightOption.deviceMask!
+    let hold = LoneModifierHotkeyMachine.holdDelay
 
-func scenario(_ name: String, _ expected: [LoneModifierHotkeyMachine.Action], _ body: () -> Void) {
+    func scenario(_ name: String, _ expected: [LoneModifierHotkeyMachine.Action], _ body: () -> Void) {
+        actions = []
+        body()
+        run(0.2) // let the last events reach the main thread
+        check(name, actions == expected, "got \(actions)")
+    }
+
+    scenario("holding Right ⌥ begins after the delay and ends on release", [.begin, .end]) {
+        modifier(.rightOption, down: true)
+        run(hold + 0.25)
+        modifier(.rightOption, down: false)
+    }
+
+    scenario("a quick Right ⌥ tap in hold mode does nothing", []) {
+        modifier(.rightOption, down: true)
+        run(0.05)
+        modifier(.rightOption, down: false)
+        run(hold + 0.1)
+    }
+
+    scenario("Right ⌥ + F19 typed inside the delay never starts", []) {
+        modifier(.rightOption, down: true)
+        run(0.05)
+        f19Press(flags: optionHeld)
+        run(hold + 0.2)
+        modifier(.rightOption, down: false)
+    }
+
+    scenario("F19 typed while recording cancels", [.begin, .cancel]) {
+        modifier(.rightOption, down: true)
+        run(hold + 0.15)
+        f19Press(flags: optionHeld)
+        run(0.1)
+        modifier(.rightOption, down: false)
+    }
+
+    scenario("holding Left ⌥ does nothing", []) {
+        modifier(.leftOption, down: true)
+        run(hold + 0.2)
+        modifier(.leftOption, down: false)
+    }
+
+    // The release lands while the main thread is stalled past the tap timeout.
+    // The tap must not wait on main, so nothing is lost: the release is seen
+    // late and the hold still ends.
+    scenario("a main-thread stall mid-hold still ends the hold", [.begin, .end]) {
+        modifier(.rightOption, down: true)
+        run(hold + 0.15)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { modifier(.rightOption, down: false) }
+        usleep(1_500_000)
+    }
+
+    mode = .toggle
+    scenario("a clean Right ⌥ tap toggles with push-to-talk off", [.toggle]) {
+        modifier(.rightOption, down: true)
+        run(0.05)
+        modifier(.rightOption, down: false)
+    }
+
+    scenario("Right ⌥ + F19 doesn't toggle", []) {
+        modifier(.rightOption, down: true)
+        f19Press(flags: optionHeld)
+        modifier(.rightOption, down: false)
+    }
+
+    run(0.3)
+    check("every event passed through to the session", observer.count == posted, "saw \(observer.count) of \(posted)")
+
+    mode = .hold
+    modifier(.rightOption, down: true)
+    run(hold + 0.15)
     actions = []
-    body()
-    run(0.2) // let the last events reach the main thread
-    check(name, actions == expected, "got \(actions)")
+    monitor.stop()
+    check("stopping mid-hold cancels it", actions == [.cancel], "got \(actions)")
+    releaseAll()
+    run(0.2)
+    check("a stopped monitor reports nothing", actions == [.cancel], "got \(actions)")
 }
-
-scenario("holding Right ⌥ begins after the delay and ends on release", [.begin, .end]) {
-    modifier(.rightOption, down: true)
-    run(hold + 0.25)
-    modifier(.rightOption, down: false)
-}
-
-scenario("a quick Right ⌥ tap in hold mode does nothing", []) {
-    modifier(.rightOption, down: true)
-    run(0.05)
-    modifier(.rightOption, down: false)
-    run(hold + 0.1)
-}
-
-scenario("Right ⌥ + F19 typed inside the delay never starts", []) {
-    modifier(.rightOption, down: true)
-    run(0.05)
-    f19Press(flags: optionHeld)
-    run(hold + 0.2)
-    modifier(.rightOption, down: false)
-}
-
-scenario("F19 typed while recording cancels", [.begin, .cancel]) {
-    modifier(.rightOption, down: true)
-    run(hold + 0.15)
-    f19Press(flags: optionHeld)
-    run(0.1)
-    modifier(.rightOption, down: false)
-}
-
-scenario("holding Left ⌥ does nothing", []) {
-    modifier(.leftOption, down: true)
-    run(hold + 0.2)
-    modifier(.leftOption, down: false)
-}
-
-// The release lands while the main thread is stalled past the tap timeout.
-// The tap must not wait on main, so nothing is lost: the release is seen
-// late and the hold still ends.
-scenario("a main-thread stall mid-hold still ends the hold", [.begin, .end]) {
-    modifier(.rightOption, down: true)
-    run(hold + 0.15)
-    DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { modifier(.rightOption, down: false) }
-    usleep(1_500_000)
-}
-
-mode = .toggle
-scenario("a clean Right ⌥ tap toggles with push-to-talk off", [.toggle]) {
-    modifier(.rightOption, down: true)
-    run(0.05)
-    modifier(.rightOption, down: false)
-}
-
-scenario("Right ⌥ + F19 doesn't toggle", []) {
-    modifier(.rightOption, down: true)
-    f19Press(flags: optionHeld)
-    modifier(.rightOption, down: false)
-}
-
-run(0.3)
-check("every event passed through to the session", observer.count == posted, "saw \(observer.count) of \(posted)")
-
-mode = .hold
-modifier(.rightOption, down: true)
-run(hold + 0.15)
-actions = []
-monitor.stop()
-check("stopping mid-hold cancels it", actions == [.cancel], "got \(actions)")
-releaseAll()
-run(0.2)
-check("a stopped monitor reports nothing", actions == [.cancel], "got \(actions)")
 
 if failures > 0 {
     print("\(failures) failure(s)")
