@@ -167,7 +167,7 @@ func describe(_ rect: CGRect) -> String {
     check(isNear, "\(name): overlay \(describe(frame)) sits by the caret (\(Int(distance))pt from it, at most \(Int(nearCaret)))")
     if !isNear {
         let lines = relayLog(since: started)
-        print(lines.isEmpty ? "      Relay logged nothing for it (a build without the NextToText log?)" : "")
+        if lines.isEmpty { print("      Relay logged nothing for it (a build without the NextToText log?)") }
         for line in lines { print("      Relay: \(line)") }
     }
     check(overlayFrame(relayPID: relayPID) == nil, "\(name): the overlay is gone after cancelling")
