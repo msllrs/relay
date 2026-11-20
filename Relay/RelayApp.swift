@@ -40,6 +40,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Held-menu look while the panel is open comes from state (.on),
             // not highlight(): the click tracking's deferred unhighlight wipes
             // highlight() ~150ms after opening, blinking the icon for a frame.
+            // That only draws before macOS 27; from 27 MenuBarAgent draws the
+            // item, and MenuBarPanelController has the menu bar highlight it.
             (button.cell as? NSButtonCell)?.showsStateBy = .changeBackgroundCellMask
 
             let dropView = StatusItemDropView(

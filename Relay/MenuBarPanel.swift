@@ -197,6 +197,10 @@ final class MenuBarPanelController: NSObject {
     var isShown: Bool { panel.isVisible }
 
     private weak var anchorButton: NSStatusBarButton?
+    /// The status item the menu bar shows as pressed while the panel is open (see `presentInMenuBar`).
+    private weak var presentingItem: NSStatusItem?
+    /// Counts presentations, so a late cancellation of an earlier one can't close a reopened panel.
+    private var presentation = 0
     private var clickMonitor: Any?
     private var observers: [NSObjectProtocol] = []
     /// Set while the panel is opening: the first measurements land at once, not animated.
@@ -272,6 +276,7 @@ final class MenuBarPanelController: NSObject {
         panel.orderFrontRegardless()
         activateAndMakeKey()
         installDismissal()
+        presentInMenuBar(from: button)
         onDidShow?()
         // Measurements still arriving from the attach settle without animating.
         DispatchQueue.main.async { [weak self] in self?.isOpening = false }
@@ -283,6 +288,7 @@ final class MenuBarPanelController: NSObject {
         isFollowing = false
         removeDismissal()
         panel.orderOut(nil)
+        endMenuBarPresentation()
         detachContent()
         onDidClose?(reason)
     }
@@ -316,6 +322,52 @@ final class MenuBarPanelController: NSObject {
 
     private func detachContent() {
         hosting.removeFromSuperview()
+    }
+
+    // MARK: Menu bar highlight
+
+    /// Tells the status item the panel is showing from it, as NSPopover tells its item, so the menu
+    /// bar draws the item pressed (the highlight behind the icon) for as long as the panel is open.
+    ///
+    /// On macOS 27 MenuBarAgent draws status items, and the button's own pressed look (RelayApp's
+    /// `state = .on`) no longer reaches the screen; nor does `highlight(true)`. What the menu bar
+    /// highlights is an item presenting content: `-[NSStatusItem _willPresentContent:
+    /// cancellationHandler:]` marks the item and has AppKit request a menu bar navigation session
+    /// for it, which MenuBarAgent draws as the highlight until `-_didPresentContent:` ends it. It's
+    /// what the popover's `show(relativeTo:of:preferredEdge:)` calls, and it works the same with no
+    /// click behind it (a Dock click, a drop on the icon). Both are private, so they're looked up at
+    /// run time; where they're missing (before macOS 27) the state draws the pressed look instead.
+    ///
+    /// Begun as the panel orders in, in the same turn of the run loop, so a click's own press
+    /// highlight carries straight on rather than dropping for a frame.
+    private func presentInMenuBar(from button: NSStatusBarButton) {
+        let itemKey = "_statusItem"
+        let selector = NSSelectorFromString("_willPresentContent:cancellationHandler:")
+        guard button.responds(to: NSSelectorFromString(itemKey)),
+              let item = button.value(forKey: itemKey) as? NSStatusItem,
+              item.responds(to: selector), let imp = item.method(for: selector) else { return }
+        typealias Present = @convention(c) (AnyObject, Selector, AnyObject, @escaping @convention(block) () -> Void) -> Void
+        presentation += 1
+        let current = presentation
+        // The menu bar can end the session itself, the way it takes a menu down: the panel goes
+        // with it, as with a click elsewhere, unless pinned. (Close still ends the presentation.)
+        let cancelled: @Sendable () -> Void = {
+            Task { @MainActor [weak self] in
+                guard let self, self.presentation == current, self.isShown, !self.isPinned() else { return }
+                self.close(.clickedOutside)
+            }
+        }
+        unsafeBitCast(imp, to: Present.self)(item, selector, panel, cancelled)
+        presentingItem = item
+    }
+
+    /// Ends what `presentInMenuBar` began: the item stops showing as pressed.
+    private func endMenuBarPresentation() {
+        guard let item = presentingItem else { return }
+        presentingItem = nil
+        let selector = NSSelectorFromString("_didPresentContent:")
+        guard item.responds(to: selector) else { return }
+        item.perform(selector, with: panel)
     }
 
     // MARK: Transient dismissal
