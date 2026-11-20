@@ -93,6 +93,7 @@ final class RecordingOverlayController {
         lookupDeadlineTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: PanelStyle.RecordingOverlay.lookupDeadline)
             guard !Task.isCancelled, let self, self.isAwaitingPlacement else { return }
+            nextToTextLog.notice("No answer by the deadline: under the status item for now")
             self.present(at: Placement(source: .statusItem))
         }
         textLookup.begin(app: textApp)
@@ -105,6 +106,8 @@ final class RecordingOverlayController {
             RecordingOverlayPlacement.Display(frame: $0.frame, visibleFrame: $0.visibleFrame)
         }
         let placed = RecordingOverlayPlacement.place(geometry: geometry, displays: displays, metrics: Self.placementMetrics)
+        // The decision only: where the text is stays unlogged (see AGENTS.md).
+        nextToTextLog.notice("Placed by the \(placed.source.rawValue, privacy: .public)\(isLater ? " (later answer)" : "", privacy: .public)")
         if isAwaitingPlacement {
             present(at: placed)
         } else if let shown = shownSource, !wasMovedThisShowing, !isDragging, dragStartMouse == nil,

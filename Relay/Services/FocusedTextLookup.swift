@@ -1,4 +1,8 @@
 import AppKit
+import os.log
+
+/// Why Next to Text put the overlay where it did: decisions only, never the text or where it is.
+let nextToTextLog = Logger(subsystem: "com.msllrs.relay", category: "NextToText")
 
 // Ported from Voiced's PillTextLookup (Voiced/Indicator/PillTextLookup.swift),
 // MIT License, Copyright (c) 2026 Eric Zakariasson. https://github.com/ericzakariasson/voiced
@@ -41,8 +45,13 @@ final class FocusedTextLookup {
         isActive = true
         let generation = generation
         // Accessibility measures from the top of the primary display, AppKit from its bottom.
-        guard AXIsProcessTrusted(), !app.isTerminated, app.processIdentifier != getpid(),
+        let isTrusted = AXIsProcessTrusted()
+        guard isTrusted, !app.isTerminated, app.processIdentifier != getpid(),
               let primaryDisplayHeight = NSScreen.screens.first?.frame.height else {
+            if !isTrusted {
+                // A debug build's grant stops matching when its signature changes (see build-app.sh).
+                nextToTextLog.notice("No Accessibility permission: the overlay goes under the status item")
+            }
             onAnswer(FocusedTextGeometry(), false)
             return
         }
