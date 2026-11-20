@@ -1745,8 +1745,15 @@ final class AppState: ObservableObject {
         let nonVoiceItems = stack.items.filter { $0.contentType != .voiceNote }
         guard refIndex >= 1, refIndex <= nonVoiceItems.count else { return }
         let itemToRemove = nonVoiceItems[refIndex - 1]
+        // Removing the last of the page's content takes it away on the curve the page's own
+        // content transition uses (MenuBarPopover's `.animation(_:value: hasContent)`, the same
+        // ease Clear Stack and the first capture use). On the chips' spring the page shrank
+        // faster than the scroll view inside it, which overflowed and was centred: the header and
+        // pill rode up 24pt out of the top and back.
+        let emptiesPage = nonVoiceItems.count == 1
+            && stripAndRenumberRef(in: displayTranscription, removedIndex: refIndex).trimmingCharacters(in: .whitespaces).isEmpty
 
-        withAnimation(.snappy(duration: 0.25)) {
+        withAnimation(emptiesPage ? .easeInOut(duration: 0.25) : .snappy(duration: 0.25)) {
             stack.remove(id: itemToRemove.id)
 
             // Remove from pending refs if still recording
