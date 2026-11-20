@@ -1,6 +1,7 @@
 // Standalone test harness for KeyboardShortcutModel (XCTest needs Xcode, which
 // this machine doesn't have). Run with:
-//   cat Relay/Models/KeyboardShortcutModel.swift Relay/Services/ModifierDoubleTapDetector.swift \
+//   cat Relay/Models/ModifierKey.swift Relay/Models/KeyboardShortcutModel.swift \
+//       Relay/Services/ModifierDoubleTapDetector.swift \
 //       RelayTests/keyboard-shortcut-model-harness.swift > /tmp/ksm-test.swift && swift /tmp/ksm-test.swift
 // Exits non-zero on failure.
 
@@ -49,6 +50,46 @@ do {
 do {
     let chord = KeyboardShortcutModel(keyCode: 0, modifiers: NSEvent.ModifierFlags.command.rawValue)
     expect("⌘A chord ≠ ⌘⌘", chord != KeyboardShortcutModel.doubleTap(.command))
+}
+
+// A lone modifier: side-specific, shown by name, prompted by how it's used.
+do {
+    let right = KeyboardShortcutModel.loneModifier(.rightOption)
+    let data = try! JSONEncoder().encode(right)
+    let back = try? JSONDecoder().decode(KeyboardShortcutModel.self, from: data)
+    expect("lone modifier round-trips", back == right)
+    expect("lone modifier exposes its key", back?.loneModifierKey == .rightOption)
+    expect("lone modifier isn't a double-tap", back?.doubleTapModifier == nil)
+    expect("chord has no lone modifier", KeyboardShortcutModel.default.loneModifierKey == nil)
+    expect("double-tap has no lone modifier", KeyboardShortcutModel.doubleTap(.option).loneModifierKey == nil)
+    expect("Right ⌥ displays by name", right.displayString == "Right \u{2325}")
+    expect("Left ⌘ displays by name", KeyboardShortcutModel.loneModifier(.leftCommand).displayString == "Left \u{2318}")
+    expect("fn displays fn", KeyboardShortcutModel.loneModifier(.function).displayString == "fn")
+    expect("lone modifier prompt is a tap", right.startPrompt == "Tap Right \u{2325}")
+    expect("lone modifier push-to-talk prompt is a hold", right.startPrompt(holdToTalk: true) == "Hold Right \u{2325}")
+    expect("chord push-to-talk prompt is unchanged", KeyboardShortcutModel.default.startPrompt(holdToTalk: true) == "Press \u{21E7}\u{2318}R")
+    expect("double-tap push-to-talk prompt is unchanged",
+           KeyboardShortcutModel.doubleTap(.option).startPrompt(holdToTalk: true) == "Double-tap \u{2325}")
+    expect("Right ⌥ ≠ Left ⌥", right != .loneModifier(.leftOption))
+    expect("Right ⌥ ≠ ⌥⌥", right != .doubleTap(.option))
+}
+
+// Every saved shape still loads: double-taps saved before lone modifiers
+// existed, and a lone modifier whose key code isn't a modifier is rejected
+// (load() then falls back to the default) rather than misread as a chord.
+do {
+    let savedTap = Data(#"{"keyCode":0,"modifiers":1048576,"isDoubleTap":true}"#.utf8)
+    let tap = try? JSONDecoder().decode(KeyboardShortcutModel.self, from: savedTap)
+    expect("saved double-tap still decodes", tap == .doubleTap(.command))
+    expect("saved double-tap isn't a lone modifier", tap?.loneModifierKey == nil)
+
+    let savedLone = Data(#"{"keyCode":61,"modifiers":524288,"isLoneModifier":true}"#.utf8)
+    expect("saved lone Right ⌥ decodes",
+           (try? JSONDecoder().decode(KeyboardShortcutModel.self, from: savedLone)) == .loneModifier(.rightOption))
+
+    let bogus = Data(#"{"keyCode":15,"modifiers":0,"isLoneModifier":true}"#.utf8)
+    expect("lone modifier on a non-modifier key is rejected",
+           (try? JSONDecoder().decode(KeyboardShortcutModel.self, from: bogus)) == nil)
 }
 
 if failures > 0 {
