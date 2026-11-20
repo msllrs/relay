@@ -19,16 +19,6 @@ enum PanelStyle {
     /// `Theme.Size.screenInset`).
     static let screenMargin: CGFloat = 12
 
-    /// How long the panel takes to grow or shrink to a new height when the content changes
-    /// without an animation (an animated change carries the window on its own curve). The page
-    /// transition's curve (`AppState.pageTransitionAnimation`).
-    static let resizeDuration: TimeInterval = 0.25
-    static let resizeCurve: UnitCurve = .easeInOut
-    /// How long a content change that hasn't been drawn yet gets to start animating before the
-    /// window eases to it on its own. SwiftUI draws an animation's first step a frame or two
-    /// after the change.
-    static let animationStartGrace: TimeInterval = 0.1
-
     /// A near-invisible fill under the content. Glass pixels are transparent to the window
     /// server, so without it clicks on bare glass would fall through to the window behind.
     static let hitTestFillOpacity: Double = 0.012

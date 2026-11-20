@@ -210,21 +210,15 @@ final class MenuBarPanelController: NSObject {
     private var presentation = 0
     private var clickMonitor: Any?
     private var observers: [NSObjectProtocol] = []
-    /// Set while the panel is opening: the first measurements land at once, not animated.
+    /// Set while the panel is opening: measurements arriving from the attach are fitted to
+    /// afterwards, outside the layout pass that reports them.
     private var isOpening = false
-    private var resizeScheduled = false
+    private var fitScheduled = false
 
     /// The content's height as last drawn, and its final height in layout.
     private var presentedHeight: CGFloat = 0
     private var layoutHeight: CGFloat = 0
-    /// Set while the window follows SwiftUI's own animation of the content, frame by frame.
-    private var isFollowing = false
     private var settleScheduled = false
-
-    private var link: CADisplayLink?
-    private var resizeFrom = NSRect.zero
-    private var resizeTo = NSRect.zero
-    private var resizeStart: CFTimeInterval = 0
 
     private static let metrics = MenuBarPanelPlacement.Metrics(
         width: PanelStyle.width,
@@ -247,10 +241,7 @@ final class MenuBarPanelController: NSObject {
         hosting.sizingOptions = [.intrinsicContentSize]
         // The hidden title bar still counts as a safe area; the content fills the whole window.
         hosting.safeAreaRegions = []
-        geometry.onContentHeightChange = { [weak self] height in
-            self?.layoutHeight = height
-            self?.scheduleResize()
-        }
+        geometry.onContentHeightChange = { [weak self] height in self?.contentLaidOut(height: height) }
         geometry.onPresentedHeightChange = { [weak self] height in self?.contentPresented(height: height) }
 
         container.frame = NSRect(origin: .zero, size: panel.frame.size)
@@ -279,7 +270,7 @@ final class MenuBarPanelController: NSObject {
         anchorButton = button
         isOpening = true
         attachContent()
-        resize(animated: false)
+        fit()
         panel.orderFrontRegardless()
         activateAndMakeKey()
         installDismissal()
@@ -291,8 +282,6 @@ final class MenuBarPanelController: NSObject {
 
     func close(_ reason: CloseReason) {
         guard isShown else { return }
-        stopResize()
-        isFollowing = false
         removeDismissal()
         panel.orderOut(nil)
         endMenuBarPresentation()
@@ -403,7 +392,7 @@ final class MenuBarPanelController: NSObject {
                 }
             },
             center.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.resize(animated: false) }
+                MainActor.assumeIsolated { self?.fit() }
             },
         ]
     }
@@ -422,127 +411,77 @@ final class MenuBarPanelController: NSObject {
         return height > 0 ? height : hosting.fittingSize.height
     }
 
-    /// Coalesces the content's size changes into one resize, outside SwiftUI's update.
-    ///
-    /// By then SwiftUI has drawn the change's first frame or is about to: an unanimated change
-    /// has already been drawn at its new height, an animated one not yet (its first step lands a
-    /// frame or two later), and `contentPresented(height:)` takes the window along with it.
-    private func scheduleResize() {
-        guard !resizeScheduled else { return }
-        resizeScheduled = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.resizeScheduled = false
-            guard self.isShown else { return }
-            let height = self.contentHeight
-            if !self.isOpening, abs(self.presentedHeight - height) > 0.5 {
-                // An animation is under way or about to start: let its frames drive the window
-                // and the hosting view both. Should none come, ease there anyway.
-                self.stopResize()
-                DispatchQueue.main.asyncAfter(deadline: .now() + PanelStyle.animationStartGrace) { [weak self] in
-                    guard let self, self.isShown, !self.isFollowing else { return }
-                    self.resize(animated: true)
-                }
-                return
-            }
-            self.resize(animated: !self.isOpening)
-        }
+    /// The content's layout settled on `height` (reported once per change, after the frames
+    /// that draw it have started). If the content is already drawn there, the change is over.
+    private func contentLaidOut(height: CGFloat) {
+        layoutHeight = height
+        guard isShown else { return }
+        if isOpening { return scheduleFit() }
+        if abs(presentedHeight - height) <= 0.5 { contentPresented(height: presentedHeight) }
     }
 
-    /// The content was drawn at `height` this frame. Partway to its layout height, SwiftUI is
-    /// animating it: the window takes the same height in the same frame, so the two move as one
-    /// surface on the content's own curve, whichever it is (the page morph's ease, a spring, a
-    /// shorter ease). Arrived, the window lands with it.
+    /// The content was drawn at `height` this frame: the window takes the same height in the same
+    /// frame, so the two move as one surface, whatever the change. Animated, that's every step of
+    /// SwiftUI's animation on its own curve (the page morph's ease, a spring, a shorter ease).
+    /// Unanimated (a new line of the live transcript, a chip wrapping to a new row), it's the new
+    /// height at once, as production's popover takes it; easing the window after content that's
+    /// already there, as the panel did, hung the footer below the window's bottom, cut off, until
+    /// the window caught up. Reduce Motion changes nothing here: the window can only ever show the
+    /// content as drawn.
     ///
     /// The hosting view takes that height too, along the window's top. `NSHostingView` sizes its
     /// root to the root's own animating size, not its bounds (a flexible frame on the root doesn't
     /// stretch it), and centres it in them: pinned any taller, as it was for the move, the content
     /// dropped half the difference below the window's top, so the page morph opened on bare glass
-    /// with the page sliding up into place, and the main page slid down out of the window.
+    /// with the page sliding up into place, and the main page slid down out of the window; pinned
+    /// any shorter, the page jumped up half a new line.
     private func contentPresented(height: CGFloat) {
         presentedHeight = height
-        guard isShown, !isOpening else { return }
-        let animating = abs(height - layoutHeight) > 0.5
-        guard animating || isFollowing else { return }
-        isFollowing = animating
-        stopResize()
+        guard isShown else { return }
+        if isOpening { return scheduleFit() }
         // Landed: on layout's height, not the last step's (a spring's tail ends a hair off it).
-        let drawn = animating ? height : layoutHeight
+        let landed = abs(height - layoutHeight) <= 0.5
+        let drawn = landed ? layoutHeight : height
         let target = targetFrame(contentHeight: drawn)
         if panel.frame != target { panel.setFrame(target, display: false) }
         if hosting.frame.height != drawn { pinHosting(height: drawn) }
-        if !animating { scheduleSettle() }
+        if landed { scheduleSettle() }
     }
 
-    /// Re-pins the content and tells it the window's shape once a followed animation has landed,
-    /// outside the layout pass that reported it.
+    /// Tells the content the window's shape once a change has landed, outside the layout pass
+    /// that reported it (not on every step: the edge blur redraws for each new shape).
     private func scheduleSettle() {
         guard !settleScheduled else { return }
         settleScheduled = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.settleScheduled = false
-            guard self.isShown, !self.isFollowing, self.link == nil else { return }
-            self.pinHosting(height: self.contentHeight)
+            guard self.isShown, abs(self.presentedHeight - self.layoutHeight) <= 0.5 else { return }
             self.settle()
         }
     }
 
-    /// Fits the window to the content, hanging from under the status item: the top stays put
-    /// and the panel grows or shrinks downward.
-    private func resize(animated: Bool) {
+    /// Fits the window to the content after the run loop turns, outside SwiftUI's update.
+    private func scheduleFit() {
+        guard !fitScheduled else { return }
+        fitScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.fitScheduled = false
+            if self.isShown { self.fit() }
+        }
+    }
+
+    /// Fits the window to the content at once, hanging from under the status item: the top stays
+    /// put and the panel grows or shrinks downward. For opening and a change of screen; while
+    /// open, the window follows the content as it's drawn (`contentPresented(height:)`).
+    private func fit() {
         let height = contentHeight
         layoutHeight = height
-        let target = targetFrame(contentHeight: height)
-        let current = panel.frame
-        // Already on its way there: a repeated report of the same size mustn't restart the move.
-        if link != nil, target == resizeTo { return }
-        let animate = animated && isShown && current.height > 0 && target != current
-            && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        // The content never shifts while the window moves: already at its new height (nothing
-        // animates it), pinned to the top, the window reveals or hides it. Exactly its height:
-        // a taller hosting view would centre it (see `contentPresented(height:)`).
+        presentedHeight = height
         pinHosting(height: height)
-        guard animate else {
-            stopResize()
-            panel.setFrame(target, display: true)
-            settle()
-            return
-        }
-        resizeFrom = current
-        resizeTo = target
-        resizeStart = CACurrentMediaTime()
-        if link == nil {
-            let link = panel.displayLink(target: self, selector: #selector(stepResize(_:)))
-            link.add(to: .main, forMode: .common)
-            self.link = link
-        }
-    }
-
-    /// One display link drives the frame, so every refresh gets exactly one step (NSWindow's
-    /// own animator ticks on a timer that isn't locked to the display). Lilt's native frame.
-    @objc private func stepResize(_ link: CADisplayLink) {
-        // Aim at the moment this step will be shown, not the moment it's computed.
-        let t = min(max((link.targetTimestamp - resizeStart) / PanelStyle.resizeDuration, 0), 1)
-        let eased = t >= 1 ? 1 : PanelStyle.resizeCurve.value(at: t)
-        let frame = NSRect(
-            x: resizeFrom.minX + (resizeTo.minX - resizeFrom.minX) * eased,
-            y: resizeFrom.minY + (resizeTo.minY - resizeFrom.minY) * eased,
-            width: resizeFrom.width + (resizeTo.width - resizeFrom.width) * eased,
-            height: resizeFrom.height + (resizeTo.height - resizeFrom.height) * eased
-        )
-        // Just move the frame; the display cycle draws it once per refresh.
-        panel.setFrame(t >= 1 ? resizeTo : frame, display: false)
-        if t >= 1 {
-            stopResize()
-            pinHosting(height: contentHeight)
-            settle()
-        }
-    }
-
-    private func stopResize() {
-        link?.invalidate()
-        link = nil
+        panel.setFrame(targetFrame(contentHeight: height), display: true)
+        settle()
     }
 
     /// The window has its frame: tell the content its shape.
