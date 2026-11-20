@@ -4,6 +4,9 @@ struct PromptPillView: View {
     let isRecording: Bool
     let audioLevel: Float
     let shortcut: KeyboardShortcutModel
+    /// Push-to-talk is on and the shortcut dictates: a lone-modifier
+    /// shortcut is then held ("Hold Right ⌥") rather than tapped.
+    var holdToTalk = false
     var onStart: () -> Void
     var onStop: () -> Void
 
@@ -12,7 +15,7 @@ struct PromptPillView: View {
     var body: some View {
         ZStack {
             // Idle label
-            Text("\(shortcut.startPrompt) to start recording")
+            Text("\(shortcut.startPrompt(holdToTalk: holdToTalk)) to start recording")
                 .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(Color.primary.opacity(0.45))
                 .scaleEffect(isRecording ? 0.5 : 1)
