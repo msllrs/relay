@@ -1,6 +1,6 @@
 // Standalone test harness for ShortcutCaptureNSView (XCTest needs Xcode, which
 // this machine doesn't have). Run with:
-//   cat Relay/Models/KeyboardShortcutModel.swift Relay/Services/ModifierDoubleTapDetector.swift \
+//   cat Relay/Models/ModifierKey.swift Relay/Models/KeyboardShortcutModel.swift Relay/Services/ModifierDoubleTapDetector.swift \
 //       Relay/Views/ShortcutCaptureView.swift RelayTests/shortcut-capture-harness.swift > /tmp/sc-test.swift && swift /tmp/sc-test.swift
 // Exits non-zero on failure.
 //
