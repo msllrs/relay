@@ -6,6 +6,9 @@ import SwiftUI
 @MainActor
 final class OverlayVisibility: ObservableObject {
     @Published var visible = false
+    /// The overlay sits above what it's placed by (a line of text near the bottom of the screen,
+    /// the bottom of a window), so it grows up from its bottom edge rather than down from its top.
+    @Published var growsUpward = false
     /// Set by the controller when a press crossed the drag threshold, so the
     /// mouse-up that ends a reposition is not read as a stop tap.
     var suppressTap = false
@@ -84,7 +87,7 @@ struct RecordingOverlayView: View {
     @ObservedObject var visibility: OverlayVisibility
     @State private var isHovering = false
 
-    private let circleSize: CGFloat = 36
+    private let circleSize = PanelStyle.RecordingOverlay.circleSize
 
     private enum Mode {
         case waveform, clipboard, stop
@@ -165,12 +168,13 @@ struct RecordingOverlayView: View {
             .animation(contentAnimation, value: visibility.visible)
         }
         .frame(width: circleSize, height: circleSize)
-        // Spawn: emerge from beneath the menubar icon, growing downward with a
-        // springy overshoot. Retract: shrink back up into the bar.
-        .scaleEffect(visibility.visible ? 1 : 0.05, anchor: .top)
+        // Spawn: emerge from beneath the menubar icon (or the line of text), growing
+        // downward with a springy overshoot. Retract: shrink back up into it. Placed
+        // above the text, the same from the bottom edge.
+        .scaleEffect(visibility.visible ? 1 : 0.05, anchor: visibility.growsUpward ? .bottom : .top)
         .opacity(visibility.visible ? 1 : 0)
         .animation(spawnAnimation, value: visibility.visible)
-        .padding(10) // room for shadow
+        .padding(PanelStyle.RecordingOverlay.shadowPadding)
         .contentShape(Circle())
         .onHover { hovering in
             isHovering = hovering
