@@ -21,19 +21,23 @@
 //   the page morph to Settings and back (`pageTransitionAnimation`, ease-in-out 0.25s),
 //   the main page growing and shrinking on a spring (the transcript's and the chips'
 //   `.snappy(duration: 0.25)`), and on the copied confirmation's 0.2s ease-in-out,
-//   a growth and a shrink with no animation at all.
+//   a growth and a shrink with no animation at all, which the content draws at once.
 // What is sampled: at the end of each run loop pass (when Core Animation commits what is drawn),
 // the window's frame and the content's height as SwiftUI is drawing it this frame (an AppKit view
 // behind the content, whose frame SwiftUI animates with the content), the last pass of each
 // display frame kept. For every move:
-// (a) the height passes through intermediate values over roughly the move's duration;
-// (b) no frame jumps more than a fifth of the change (per 0.25s), or for an animated move,
-//     more than the content itself steps;
+// (a) animated moves: the height passes through intermediate values over roughly the move's
+//     duration;
+// (b) animated moves: no frame jumps more than a fifth of the change (per 0.25s), or more than the
+//     content itself steps;
 // (c) it never reverses;
 // (d) the top edge stays where it was;
-// (e) animated moves: on every frame the window is as tall as the content being drawn, within
-//     max(2pt, 4% of the change). The window leading or trailing the content shows as bare glass
-//     under the page, or the page cut off.
+// (e) on every frame the window is as tall as the content being drawn, within max(2pt, 4% of the
+//     change). The window leading or trailing the content shows as bare glass under the page, or
+//     the page cut off. A move with no animation lands in the frame the content does: the window
+//     used to ease to it over 0.25s on its own display link, the content already at its new
+//     height, cut off by the window or centred in the old height (the live transcript, a chip
+//     wrapping to a new row; relay-dev-panel-resize-check measures the real app).
 // (f) on every frame the content's top is at the window's top, within half a point. The page
 //     morph in the app opened on a blank sheet of glass: the hosting view, pinned taller than the
 //     content for the move, centres SwiftUI's animating root in itself (it never stretches to fill
@@ -203,10 +207,10 @@ struct Harness {
             Move(name: "the copied confirmation's 0.2s ease", animated: true, duration: 0.2) {
                 withAnimation(.easeInOut(duration: 0.2)) { model.extra = 180 }
             },
-            Move(name: "growth with no animation", animated: false, duration: PanelStyle.resizeDuration) {
+            Move(name: "growth with no animation", animated: false, duration: 0) {
                 model.extra = 320
             },
-            Move(name: "shrink with no animation", animated: false, duration: PanelStyle.resizeDuration) {
+            Move(name: "shrink with no animation", animated: false, duration: 0) {
                 model.extra = 0
             },
         ]
@@ -233,31 +237,33 @@ struct Harness {
                 continue
             }
 
-            // (a) intermediate frames over roughly the duration
-            let moving = samples.indices.filter { i in
-                i > 0 && abs(samples[i].window.height - samples[i - 1].window.height) > 0.25
-            }
-            let intermediates = heights.filter { h in
-                min(start.height, end.height) + 0.5 < h && h < max(start.height, end.height) - 0.5
-            }
-            let span = moving.isEmpty ? 0 : samples[moving.last!].time - samples[moving.first! - 1].time
-            check("\(move.name): eases through intermediate heights", intermediates.count >= 6,
-                  "\(intermediates.count) intermediate frames")
-            check("\(move.name): over about its duration", span > move.duration * 0.6 && span < move.duration * 1.6,
-                  String(format: "moved over %.0fms, expected about %.0fms", span * 1000, move.duration * 1000))
+            if move.animated {
+                // (a) intermediate frames over roughly the duration
+                let moving = samples.indices.filter { i in
+                    i > 0 && abs(samples[i].window.height - samples[i - 1].window.height) > 0.25
+                }
+                let intermediates = heights.filter { h in
+                    min(start.height, end.height) + 0.5 < h && h < max(start.height, end.height) - 0.5
+                }
+                let span = moving.isEmpty ? 0 : samples[moving.last!].time - samples[moving.first! - 1].time
+                check("\(move.name): eases through intermediate heights", intermediates.count >= 6,
+                      "\(intermediates.count) intermediate frames")
+                check("\(move.name): over about its duration", span > move.duration * 0.6 && span < move.duration * 1.6,
+                      String(format: "moved over %.0fms, expected about %.0fms", span * 1000, move.duration * 1000))
 
-            // (b) no jump: a fifth of the change over a quarter second, proportionally more for a
-            // shorter move; an animated move may step as far as its content does (a spring front-
-            // loads its motion, and a frame the system drops is a long step for both).
-            var maxStep: CGFloat = 0, maxContentStep: CGFloat = 0
-            for i in heights.indices.dropFirst() {
-                maxStep = max(maxStep, abs(heights[i] - heights[i - 1]))
-                maxContentStep = max(maxContentStep, abs(samples[i].content - samples[i - 1].content))
+                // (b) no jump: a fifth of the change over a quarter second, proportionally more for a
+                // shorter move; an animated move may step as far as its content does (a spring front-
+                // loads its motion, and a frame the system drops is a long step for both).
+                var maxStep: CGFloat = 0, maxContentStep: CGFloat = 0
+                for i in heights.indices.dropFirst() {
+                    maxStep = max(maxStep, abs(heights[i] - heights[i - 1]))
+                    maxContentStep = max(maxContentStep, abs(samples[i].content - samples[i - 1].content))
+                }
+                let easeLimit = abs(delta) * 0.2 * (0.25 / move.duration)
+                let stepLimit = move.animated ? max(easeLimit, maxContentStep + 2) : easeLimit
+                check("\(move.name): no frame jumps more than a fifth of the change", maxStep <= stepLimit,
+                      String(format: "largest step %.1fpt of %.1fpt (%.0f%%), limit %.1fpt", maxStep, abs(delta), maxStep / abs(delta) * 100, stepLimit))
             }
-            let easeLimit = abs(delta) * 0.2 * (0.25 / move.duration)
-            let stepLimit = move.animated ? max(easeLimit, maxContentStep + 2) : easeLimit
-            check("\(move.name): no frame jumps more than a fifth of the change", maxStep <= stepLimit,
-                  String(format: "largest step %.1fpt of %.1fpt (%.0f%%), limit %.1fpt", maxStep, abs(delta), maxStep / abs(delta) * 100, stepLimit))
 
             // (c) monotonic
             let reversals = heights.indices.dropFirst().filter { i in (heights[i] - heights[i - 1]) * delta.sign.rawSign < -0.5 }
@@ -270,7 +276,7 @@ struct Harness {
                   String(format: "top moved %.1fpt", max(topDrift, abs(end.maxY - start.maxY))))
 
             // (e) in step with the content
-            if move.animated {
+            do {
                 let tolerance = max(2, abs(delta) * 0.04)
                 var worst: (gap: CGFloat, window: CGFloat, content: CGFloat) = (0, 0, 0)
                 for s in samples where abs(s.window.height - s.content) > abs(worst.gap) {
