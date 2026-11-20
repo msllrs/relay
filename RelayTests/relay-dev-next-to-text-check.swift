@@ -122,9 +122,23 @@ func describe(_ rect: CGRect) -> String {
     String(format: "(%.0f,%.0f %.0fx%.0f)", rect.minX, rect.minY, rect.width, rect.height)
 }
 
-@MainActor func waitForFront(_ app: NSRunningApplication) -> Bool {
-    for _ in 0..<40 {
-        if NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier { return true }
+/// Brings `app` forward and waits until it has stayed there for half a second. A plain `activate()`
+/// from this process is only a request the active app may turn down (a browser took the front back
+/// within half a second), so it goes through Apple Events, which System Events honours.
+@MainActor func bringToFront(_ app: NSRunningApplication) -> Bool {
+    var inFront = 0
+    for attempt in 0..<40 {
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier {
+            inFront += 1
+            if inFront >= 5 { return true }
+        } else {
+            inFront = 0
+            if attempt % 10 == 0 {
+                NSAppleScript(source: """
+                    tell application "System Events" to set frontmost of (first process whose unix id is \(app.processIdentifier)) to true
+                    """)?.executeAndReturnError(nil)
+            }
+        }
         pump(0.1)
     }
     return false
@@ -132,15 +146,16 @@ func describe(_ rect: CGRect) -> String {
 
 /// One recording over `app`: where the overlay showed against where the caret is.
 @MainActor func recordOver(_ app: NSRunningApplication, relayPID: pid_t, name: String) {
-    app.activate()
-    check(waitForFront(app), "\(name) is in front")
-    pump(0.5)
+    check(bringToFront(app), "\(name) is in front")
     guard let caret = caretBox(pid: app.processIdentifier) else {
         check(false, "\(name) reports a caret box (focus a text view in it first)")
         return
     }
     print("      \(name) caret \(describe(caret))")
 
+    // What Relay reads when the recording starts; who's in front later (a browser taking focus on
+    // a busy machine, say) no longer matters to where the overlay went.
+    let frontAtStart = NSWorkspace.shared.frontmostApplication
     let started = Date()
     hook("record-start")
     // The lookup's deadline is 250ms; a late answer moves the overlay within a few hundred more.
@@ -149,12 +164,11 @@ func describe(_ rect: CGRect) -> String {
         pump(0.1)
         frame = overlayFrame(relayPID: relayPID)
     }
-    let front = NSWorkspace.shared.frontmostApplication
-    let stillFront = front?.processIdentifier == app.processIdentifier
     hook("record-stop")
     pump(0.6)
 
-    check(stillFront, "\(name) stays in front while recording (in front: \(front?.localizedName ?? "nothing"))")
+    check(frontAtStart?.processIdentifier == app.processIdentifier,
+          "\(name) is in front as the recording starts (in front: \(frontAtStart?.localizedName ?? "nothing"))")
     guard let frame else {
         check(false, "\(name): the overlay is on screen")
         return
