@@ -43,7 +43,13 @@
 // hosting view was still the old height and centred the taller content in it, so the whole page
 // jumped up half the change (12pt for a line). With Reduce Motion on, the window waited out a
 // 0.1s grace instead, the content centred and cut off at both ends meanwhile, then jumped.
-// Production's popover takes the new height in the frame the content does.
+// Production's popover takes the new height in the frame the content does. And removing the last
+// chip ran on the chips' spring against the page's own ease: the page shrank faster than the scroll
+// view inside it, which overflowed and was centred, so the header and pill rode up 24pt out of the
+// top and back (in production's popover holding the same content too).
+//
+// Copy Prompt's Copied! step changes no height by itself; with the clear it shrinks on SwiftUI's
+// own ease, which the panel already followed.
 
 import AppKit
 import ApplicationServices
@@ -196,7 +202,7 @@ struct Frame: Sendable {
 let bandColumns = Array(stride(from: 30, to: 340, by: 3))
 
 /// Streams every frame the window server composites of the panel's window, the region below it.
-final class Recorder: NSObject, SCStreamOutput, @unchecked Sendable {
+final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private let lock = NSLock()
     private var frames: [Frame] = []
     private(set) var region = CGRect.zero
@@ -257,13 +263,17 @@ final class Recorder: NSObject, SCStreamOutput, @unchecked Sendable {
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
         // The content is 360pt wide, centred (a popover's window is wider than its content).
         contentX = 8 + Int((window.width - 360) / 2)
-        let stream = SCStream(filter: SCContentFilter(display: display, including: windows), configuration: configuration, delegate: nil)
+        let stream = SCStream(filter: SCContentFilter(display: display, including: windows), configuration: configuration, delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         try await stream.startCapture()
         self.stream = stream
     }
 
     func stop() async { try? await stream?.stopCapture() }
+
+    func stream(_ stream: SCStream, didStopWithError error: any Error) {
+        print("note  the capture stopped: \(error.localizedDescription)")
+    }
 
     func take() -> [Frame] {
         lock.lock()
@@ -289,10 +299,14 @@ func pressStatusItem() {
     AXUIElementPerformAction(item, kAXPressAction as CFString)
 }
 
-func focusedWindow() -> AXUIElement? { attr(app, kAXFocusedWindowAttribute).map { $0 as! AXUIElement } }
+/// The panel's window, focused or not (a popover's isn't always in the window list).
+func panelWindow() -> AXUIElement? {
+    let windows = attr(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+    return windows.first { (frame(of: $0)?.width ?? 0) > 300 } ?? attr(app, kAXFocusedWindowAttribute).map { $0 as! AXUIElement }
+}
 
 func buttonFrame(_ matches: (String) -> Bool) -> CGRect? {
-    guard let window = focusedWindow() else { return nil }
+    guard let window = panelWindow() else { return nil }
     return descendants(of: window) { element in
         guard (attr(element, kAXRoleAttribute) as? String) == "AXButton" else { return false }
         return [kAXTitleAttribute, kAXDescriptionAttribute].contains { (attr(element, $0) as? String).map(matches) ?? false }
@@ -482,37 +496,54 @@ if windowFrame() == nil {
     pump(1.2)
     openedPanel = true
 }
-guard let window = windowFrame(), focusedWindow() != nil else {
+guard let window = windowFrame(), panelWindow() != nil else {
     print("FAIL  the status item opened the panel")
     finish(1)
 }
 
-let recorder = Recorder()
-let started = DispatchSemaphore(value: 0)
-Task.detached {
-    try? await recorder.start(window: window)
-    started.signal()
+func startRecorder(_ window: CGRect) -> Recorder {
+    let recorder = Recorder()
+    let started = DispatchSemaphore(value: 0)
+    Task.detached {
+        try? await recorder.start(window: window)
+        started.signal()
+    }
+    while started.wait(timeout: .now()) == .timedOut { pump(0.01) }
+    pump(0.3)
+    return recorder
 }
-while started.wait(timeout: .now()) == .timedOut { pump(0.01) }
-pump(0.3)
+
+func stopRecorder(_ recorder: Recorder) {
+    let stopped = DispatchSemaphore(value: 0)
+    Task.detached {
+        await recorder.stop()
+        stopped.signal()
+    }
+    while stopped.wait(timeout: .now()) == .timedOut { pump(0.01) }
+}
 
 for name in cases {
-    if windowFrame() == nil {
-        pressStatusItem()
-        pump(1.2)
+    // A capture per case: a long-running one has been seen to stop delivering frames without a
+    // word. A case that captured no frames at all is run again, once, on a fresh capture.
+    var frames: [Frame] = [], region = CGRect.zero
+    for _ in 0..<2 {
+        if windowFrame() == nil {
+            pressStatusItem()
+            pump(1.2)
+        }
+        guard let window = windowFrame() else { break }
+        let recorder = startRecorder(window)
+        marks = []
+        run(name)
+        frames = recorder.take()
+        region = recorder.region
+        stopRecorder(recorder)
+        if frames.count > 10 { break }
+        print("note  \(name): the capture delivered \(frames.count) frames; running it again")
     }
-    marks = []
-    _ = recorder.take()
-    run(name)
-    analyse(name, frames: recorder.take(), region: recorder.region)
+    analyse(name, frames: frames, region: region)
 }
 
-let stopped = DispatchSemaphore(value: 0)
-Task.detached {
-    await recorder.stop()
-    stopped.signal()
-}
-while stopped.wait(timeout: .now()) == .timedOut { pump(0.01) }
 if openedPanel {
     pressStatusItem()
     pump(0.4)
