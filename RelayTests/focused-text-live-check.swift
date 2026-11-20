@@ -296,6 +296,12 @@ struct LiveCheck {
             let second = await record(lookup, app: slack, label: "slack 2")
             let after = traceAX(pid: slack.processIdentifier, label: "slack 2 after")
             judge(second, label: "Slack, recording after Chromium switched its tree off", field: after.field, collapsed: after.collapsed, acceptField: true)
+            // When Chromium switches the tree off isn't in the check's hands; say whether it did.
+            if second.first?.geometry.insertionPoint == nil, second.first?.geometry.field == nil {
+                print("  note: Slack's tree was off for the second recording and the wake read brought it back")
+            } else {
+                print("  note: Chromium kept Slack's tree on this time, so the second wake wasn't exercised; rerun later")
+            }
         }
 
         finish()
