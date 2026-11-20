@@ -23,6 +23,16 @@
 // run loop with no event of Relay's. One more round clicks a stand-in for the status item (a bare
 // harness gets no visible item of its own: it is never placed on screen): a click in one of the
 // app's own windows always let it activate, and that path must keep working.
+//
+// Then the same rounds again from an app with secure input on (Terminal with Secure Keyboard Entry,
+// or any app with a password field focused): the harness runs a copy of itself as that app. While
+// secure input is on, the WindowServer won't bring an app forward on a request it can't trace to
+// the app's own input ("CPS: Denying Relay Dev the right to be in front because secureTextInput is
+// active ... and this request was not caused by user activity"), and a status item's click is
+// MenuBarAgent's input, not Relay's. The forced activation is refused, and AppKit wouldn't make a
+// plain window of an inactive app key, so the panel opened unfocused until it was clicked. Those
+// rounds check only that the panel is key and typing reaches it, as the popover's did: who ends
+// up in front is the WindowServer's call.
 
 import AppKit
 import SwiftUI
@@ -83,6 +93,62 @@ struct HarnessContent: View {
     func close() { popover.performClose(nil) }
 }
 
+/// The app the user was in, with secure input on: this harness again, run as a regular app with a
+/// password field focused (which turns secure input on, as Terminal's Secure Keyboard Entry does).
+@MainActor struct SecureInputApp {
+    static let argument = "secure-input-app"
+    let process: Process
+    let app: NSRunningApplication
+
+    static func launch() -> SecureInputApp {
+        let process = Process()
+        process.executableURL = Bundle.main.executableURL
+        process.arguments = [argument]
+        try! process.run()
+        var app: NSRunningApplication?
+        let end = Date().addingTimeInterval(3)
+        while app == nil, Date() < end {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+            app = NSRunningApplication(processIdentifier: process.processIdentifier)
+        }
+        return SecureInputApp(process: process, app: app!)
+    }
+
+    /// Asks the copy to activate itself (it's allowed the front: secure input is its own).
+    func bringForward() { kill(process.processIdentifier, SIGUSR1) }
+
+    func quit() {
+        process.terminate()
+        process.waitUntilExit()
+    }
+
+    /// The copy's whole life: in front with the password field focused until terminated.
+    static func run() -> Never {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.regular)
+        app.finishLaunching()
+        let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 320, height: 80),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.title = "Secure input"
+        let field = NSSecureTextField(frame: NSRect(x: 20, y: 28, width: 280, height: 24))
+        window.contentView?.addSubview(field)
+        func comeForward() {
+            // On screen first: the WindowServer won't bring forward an app with no window.
+            window.orderFrontRegardless()
+            app.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+            window.makeFirstResponder(field)
+        }
+        comeForward()
+        signal(SIGUSR1, SIG_IGN)
+        let forward = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
+        forward.setEventHandler { MainActor.assumeIsolated { comeForward() } }
+        forward.resume()
+        app.run()
+        exit(0)
+    }
+}
+
 @MainActor final class Target: NSObject {
     var onClick: (() -> Void)?
     @objc func clicked(_ sender: Any?) { onClick?() }
@@ -93,6 +159,7 @@ struct Harness {
     @MainActor static func main() {
         let app = NSApplication.shared
         let arguments = Set(CommandLine.arguments.dropFirst())
+        if arguments.contains(SecureInputApp.argument) { SecureInputApp.run() }
         let usePopover = arguments.contains("popover")
         // Show in Dock makes Relay a regular app; the LSUIElement default is accessory.
         let regular = arguments.contains("regular")
@@ -171,14 +238,28 @@ struct Harness {
 
         // A regular app activates as it launches; let that land before Finder takes over.
         spin(0.5)
-        let rounds: [(name: String, clicks: Bool)] = [
-            ("from MenuBarAgent", false), ("from MenuBarAgent, reopened", false), ("clicked", true),
+        // Launched for its rounds, which come last: while it's in front with secure input on, the
+        // WindowServer won't hand Finder the front either.
+        var secureApp: SecureInputApp?
+        let rounds: [(name: String, clicks: Bool, secure: Bool)] = [
+            ("from MenuBarAgent", false, false), ("from MenuBarAgent, reopened", false, false), ("clicked", true, false),
+            ("over secure input, from MenuBarAgent", false, true), ("over secure input, reopened", false, true),
+            ("over secure input, clicked", true, true),
         ]
-        for (round, clicks) in rounds {
-            finder.activate()
-            waitFor(3) { NSWorkspace.shared.frontmostApplication == finder && !app.isActive }
+        for (round, clicks, secure) in rounds {
+            if secure, secureApp == nil {
+                secureApp = SecureInputApp.launch()
+                spin(1)
+            }
+            let previous = secureApp?.app ?? finder
+            // Asked again until it lands: an activation can lose to one still settling.
+            for _ in 0..<6 where NSWorkspace.shared.frontmostApplication != previous || app.isActive {
+                if let secureApp { secureApp.bringForward() } else { previous.activate() }
+                waitFor(0.5) { NSWorkspace.shared.frontmostApplication == previous && !app.isActive }
+            }
             spin(0.2)
-            check("\(round): Finder is frontmost before the click", NSWorkspace.shared.frontmostApplication == finder)
+            check("\(round): \(previous.localizedName ?? "the app") is frontmost before the click",
+                  NSWorkspace.shared.frontmostApplication == previous)
 
             box.field.stringValue = ""
             if clicks {
@@ -194,12 +275,17 @@ struct Harness {
 
             let window = surface.window
             let frontmost = NSWorkspace.shared.frontmostApplication
-            check("\(round): Relay is active", app.isActive,
-                  "frontmost: \(frontmost?.localizedName ?? "nil")")
+            if secure {
+                // Not a check: whether the WindowServer refused the activation this time.
+                print("note \(round): frontmost is \(frontmost?.localizedName ?? "nil")")
+            } else {
+                check("\(round): Relay is active", app.isActive,
+                      "frontmost: \(frontmost?.localizedName ?? "nil")")
+            }
             // The WindowServer's front process, not just AppKit's notion: a panel key in an app that
             // isn't is the key thief whose input deferral the activation exists to avoid. (The
             // popover is one, so the control skips this.)
-            if !usePopover {
+            if !usePopover, !secure {
                 check("\(round): Relay is the front process", frontmost?.processIdentifier == getpid(),
                       "frontmost: \(frontmost?.localizedName ?? "nil")")
             }
@@ -222,6 +308,7 @@ struct Harness {
         CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: originalPointer, mouseButton: .left)?
             .post(tap: .cghidEventTap)
         strip.orderOut(nil)
+        secureApp?.quit()
         print(failures == 0 ? "All passed" : "\(failures) failure(s)")
         exit(failures == 0 ? 0 : 1)
     }
