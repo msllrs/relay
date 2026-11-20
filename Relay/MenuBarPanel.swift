@@ -16,10 +16,19 @@ final class MenuBarPanel: NSPanel {
     /// `performClose(_:)`, which the panel's own Esc shortcut sends to the key window.
     var onPerformClose: (() -> Void)?
 
+    /// Nonactivating, so the panel can be key without Relay being active, as the popover's window
+    /// could. Showing it still activates Relay first (see `activateAndMakeKey()`), and when that
+    /// lands the panel is an active app's key window as before; this is for when it doesn't. While
+    /// the app the user was in has secure input on (Terminal's Secure Keyboard Entry, a focused
+    /// password field), the WindowServer only brings an app forward on its own input, and a status
+    /// item's click is MenuBarAgent's, so the activation is refused ("CPS: Denying Relay Dev the
+    /// right to be in front because secureTextInput is active", in the unified log). AppKit won't
+    /// make a plain window of an inactive app key, so typing went nowhere and the panel opened
+    /// unfocused until it was clicked.
     init() {
         super.init(
             contentRect: NSRect(x: 0, y: 0, width: PanelStyle.width, height: 100),
-            styleMask: [.titled, .fullSizeContentView],
+            styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
@@ -304,8 +313,9 @@ final class MenuBarPanelController: NSObject {
     /// from MenuBarAgent, which hosts the item, rather than as input of Relay's own, so a
     /// cooperative request has nothing to grant it and is dropped without a word, and the panel
     /// opened neither key nor active. The popover got away with that because AppKit makes a
-    /// popover's window key over another app (a key thief, as it happens); a plain window it never
-    /// does. Deprecated, but the click is the user asking for Relay.
+    /// popover's window key over another app (a key thief, as it happens), as it does the panel's
+    /// only because it's nonactivating: the fallback for when even this activation is refused
+    /// (see `MenuBarPanel.init`). Deprecated, but the click is the user asking for Relay.
     private func activateAndMakeKey() {
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKey()
