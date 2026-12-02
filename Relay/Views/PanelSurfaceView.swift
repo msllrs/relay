@@ -26,10 +26,14 @@ final class PanelSurfaceView: NSView {
     var onSurfaceChange: ((Bool) -> Void)?
 
     private var surface: NSView?
+    /// The material standing in for the glass where there is none: the popover's for the panel,
+    /// a window's own for the Settings window.
+    private let fallbackMaterial: NSVisualEffectView.Material
     private nonisolated(unsafe) var displayObserver: NSObjectProtocol?
 
-    init(cornerRadius: CGFloat) {
+    init(cornerRadius: CGFloat, fallbackMaterial: NSVisualEffectView.Material = .popover) {
         self.cornerRadius = cornerRadius
+        self.fallbackMaterial = fallbackMaterial
         super.init(frame: .zero)
         rebuild()
         displayObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -69,7 +73,7 @@ final class PanelSurfaceView: NSView {
             view = glass
         } else {
             let material = NSVisualEffectView()
-            material.material = .popover
+            material.material = fallbackMaterial
             material.blendingMode = .behindWindow
             // Inactive is the material's flat, opaque rendering: the look Reduce Transparency asks for.
             material.state = reduceTransparency ? .inactive : .active

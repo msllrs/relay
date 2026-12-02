@@ -2,7 +2,7 @@ import SwiftUI
 
 // MARK: - Settings Page
 
-struct SettingsPage: View {
+struct PopoverSettingsPage: View {
     @EnvironmentObject var appState: AppState
     @Binding var showSettings: Bool
     @ObservedObject var voiceManager: VoiceManager
@@ -29,9 +29,9 @@ struct SettingsPage: View {
     }
 
     private var dictionarySection: some View {
-        SettingsSection("Dictionary") {
+        PopoverSettingsSection("Dictionary") {
             DictionaryEditor()
-            SettingsToggle(
+            PopoverSettingsToggle(
                 "Learn from corrections",
                 help: "After auto-paste, Relay checks the field once and adds words you've fixed twice to the Boost vocabulary. Entirely on-device.",
                 isOn: $appState.learnFromCorrections
@@ -91,8 +91,8 @@ struct SettingsPage: View {
     // MARK: - Sections
 
     private var voiceSection: some View {
-        SettingsSection("Voice") {
-            SettingsRow("Engine") {
+        PopoverSettingsSection("Voice") {
+            PopoverSettingsRow("Engine") {
                 HStack(spacing: 6) {
                     // Menu picker, not segmented — four engines crush the row
                     // label into wrapping at this popover width.
@@ -112,7 +112,7 @@ struct SettingsPage: View {
                 }
             }
 
-            SettingsRow("Input") {
+            PopoverSettingsRow("Input") {
                 Picker("Input", selection: $appState.selectedInputDeviceID) {
                     Text("System Default").tag(UInt32(0))
                     ForEach(appState.availableInputDevices) { device in
@@ -122,20 +122,20 @@ struct SettingsPage: View {
                 .labelsHidden()
             }
 
-            SettingsToggle(
+            PopoverSettingsToggle(
                 "Max mic volume on record",
                 help: "Raises input volume to maximum while recording, then restores your previous level.",
                 isOn: $appState.maxMicOnRecord
             )
-            SettingsToggle(
+            PopoverSettingsToggle(
                 "Instant start (keeps mic warm)",
                 help: "Keeps the mic armed while idle so recordings include the half-second before you hit the shortcut — first words never get clipped. macOS shows the mic indicator the whole time.",
                 isOn: $appState.warmCapturePreRoll
             )
-            SettingsToggle("Start/stop sounds", isOn: $appState.recordingSounds)
+            PopoverSettingsToggle("Start/stop sounds", isOn: $appState.recordingSounds)
 
             if appState.recordingSounds {
-                SettingsRow("Sound") {
+                PopoverSettingsRow("Sound") {
                     Picker("Sound", selection: $appState.recordingSoundTheme) {
                         ForEach(RecordingSoundTheme.allCases) { theme in
                             Text(theme.label).tag(theme)
@@ -147,7 +147,7 @@ struct SettingsPage: View {
                     .frame(maxWidth: 140, alignment: .trailing)
                 }
             }
-            SettingsToggle(
+            PopoverSettingsToggle(
                 "Duck system audio while recording",
                 help: "Lowers output volume during recording so playback doesn't bleed into the mic, then restores it.",
                 isOn: $appState.duckAudioOnRecord
@@ -156,12 +156,12 @@ struct SettingsPage: View {
     }
 
     private var behaviorSection: some View {
-        SettingsSection("Behavior") {
-            SettingsToggle("Push-to-talk", isOn: $appState.pushToTalk)
-            SettingsToggle("Auto-stop after silence", isOn: $appState.autoStopOnSilence)
+        PopoverSettingsSection("Behavior") {
+            PopoverSettingsToggle("Push-to-talk", isOn: $appState.pushToTalk)
+            PopoverSettingsToggle("Auto-stop after silence", isOn: $appState.autoStopOnSilence)
 
             if appState.autoStopOnSilence {
-                SettingsRow("After") {
+                PopoverSettingsRow("After") {
                     Picker("After", selection: $appState.autoStopSilenceDuration) {
                         Text("1.5s").tag(1.5)
                         Text("3s").tag(3.0)
@@ -173,19 +173,19 @@ struct SettingsPage: View {
                     .frame(maxWidth: 180)
                 }
             }
-            SettingsToggle(
+            PopoverSettingsToggle(
                 "Capture clipboard on start",
                 help: "Whatever is on the clipboard when recording starts is added as a context item.",
                 isOn: $appState.captureClipboardOnStart
             )
-            SettingsToggle("Add screenshots taken while recording", isOn: $appState.captureScreenshotsWhileRecording)
+            PopoverSettingsToggle("Add screenshots taken while recording", isOn: $appState.captureScreenshotsWhileRecording)
             if appState.needsFilesPermission {
                 FilesNotGrantedBanner()
             }
-            SettingsToggle("Keep popover pinned", isOn: $appState.pinPopover)
-            SettingsToggle("Show recording overlay", isOn: $appState.showRecordingOverlay)
+            PopoverSettingsToggle("Keep popover pinned", isOn: $appState.pinPopover)
+            PopoverSettingsToggle("Show recording overlay", isOn: $appState.showRecordingOverlay)
             if appState.showRecordingOverlay {
-                SettingsRow(
+                PopoverSettingsRow(
                     "Position",
                     help: "Next to Text puts the overlay by the text cursor in the app you're typing in, or by its window when the app doesn't say where its cursor is. Relay reads only where the cursor is on screen, never your text."
                 ) {
@@ -200,39 +200,39 @@ struct SettingsPage: View {
                     .frame(maxWidth: 180, alignment: .trailing)
                 }
             }
-            SettingsToggle("Clear after copying", isOn: $appState.clearStackOnCopy)
-            SettingsToggle("Close popover after copying", isOn: $appState.closePopoverOnCopy)
+            PopoverSettingsToggle("Clear after copying", isOn: $appState.clearStackOnCopy)
+            PopoverSettingsToggle("Close popover after copying", isOn: $appState.closePopoverOnCopy)
         }
     }
 
     private var applicationSection: some View {
-        SettingsSection("Application") {
-            SettingsToggle("Launch at login", isOn: $appState.launchAtLogin)
+        PopoverSettingsSection("Application") {
+            PopoverSettingsToggle("Launch at login", isOn: $appState.launchAtLogin)
             if let message = appState.launchAtLoginErrorMessage {
                 Text("Couldn't update the login item: \(message)")
                     .font(.system(size: 11))
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            SettingsToggle("Show in Dock", isOn: $appState.showInDock)
-            SettingsToggle("Start recording on menu bar click", isOn: $appState.startRecordingOnMenubarClick)
+            PopoverSettingsToggle("Show in Dock", isOn: $appState.showInDock)
+            PopoverSettingsToggle("Start recording on menu bar click", isOn: $appState.startRecordingOnMenubarClick)
         }
     }
 
     private var afterDictationSection: some View {
-        SettingsSection("After dictation") {
-            SettingsToggle("Auto-copy", isOn: $appState.autoCopy)
+        PopoverSettingsSection("After dictation") {
+            PopoverSettingsToggle("Auto-copy", isOn: $appState.autoCopy)
 
             if appState.autoCopy {
-                SettingsToggle("Auto-paste to focused input", isOn: $appState.autoPasteAfterCopy)
+                PopoverSettingsToggle("Auto-paste to focused input", isOn: $appState.autoPasteAfterCopy)
 
                 if appState.autoPasteAfterCopy {
-                    SettingsToggle(
+                    PopoverSettingsToggle(
                         "Hold ⇧ to send after paste",
                         help: "Holding Shift when the paste lands also presses Return — dictate straight into a chat and send it.",
                         isOn: $appState.sendAfterPasteWithShift
                     )
-                    SettingsToggle(
+                    PopoverSettingsToggle(
                         "Restore clipboard after paste",
                         help: "Puts whatever was on the clipboard before dictation back after the paste lands. Anything you copy in the meantime wins.",
                         isOn: $appState.restoreClipboardAfterPaste
@@ -243,8 +243,8 @@ struct SettingsPage: View {
     }
 
     private var promptSection: some View {
-        SettingsSection("Prompt") {
-            SettingsRow("Format") {
+        PopoverSettingsSection("Prompt") {
+            PopoverSettingsRow("Format") {
                 Picker("Format", selection: $appState.promptFormat) {
                     ForEach(PromptFormat.allCases) { format in
                         Text(format.label).tag(format)
@@ -254,7 +254,7 @@ struct SettingsPage: View {
                 .labelsHidden()
             }
 
-            SettingsRow("Voice note") {
+            PopoverSettingsRow("Voice note") {
                 Picker("Voice note", selection: $appState.voiceNotePosition) {
                     ForEach(VoiceNotePosition.allCases) { position in
                         Text(position.label).tag(position)
@@ -264,7 +264,7 @@ struct SettingsPage: View {
                 .labelsHidden()
             }
 
-            SettingsRow(
+            PopoverSettingsRow(
                 "Transcript",
                 help: "Raw is verbatim. Clean strips filler words. Formatted also fixes capitalization and punctuation. AI Polish uses Apple's on-device model to resolve self-corrections too — nothing leaves your Mac. It needs Apple Intelligence turned on in System Settings."
             ) {
@@ -284,7 +284,7 @@ struct SettingsPage: View {
                 .labelsHidden()
             }
 
-            SettingsToggle(
+            PopoverSettingsToggle(
                 "Fix self-corrections",
                 help: "Resolves spoken corrections: \"padding 20 pixels, scratch that, 8 pixels\" becomes \"padding 8 pixels\". Understands cues like \"scratch that\", \"no wait\", \"I mean\", and \"start over\". Runs on-device — with Apple Intelligence it uses Apple's local model for trickier phrasing; without it, a built-in heuristic. Nothing leaves your Mac.",
                 isOn: $appState.resolveSelfCorrections
@@ -293,14 +293,14 @@ struct SettingsPage: View {
     }
 
     private var integrationSection: some View {
-        SettingsSection("Integration") {
-            SettingsToggle("MCP bridge for Claude Code", isOn: $appState.mcpBridgeEnabled)
+        PopoverSettingsSection("Integration") {
+            PopoverSettingsToggle("MCP bridge for Claude Code", isOn: $appState.mcpBridgeEnabled)
 
             if appState.mcpBridgeEnabled {
                 MCPSetupHint()
             }
 
-            SettingsToggle("Siri voice activation", isOn: $appState.siriActivationEnabled)
+            PopoverSettingsToggle("Siri voice activation", isOn: $appState.siriActivationEnabled)
 
             if appState.siriActivationEnabled {
                 SiriSetupHint()
@@ -309,13 +309,13 @@ struct SettingsPage: View {
     }
 
     private var annotationSection: some View {
-        SettingsSection("Annotation") {
-            SettingsToggle("Draw-on-screen annotation", isOn: $appState.annotationEnabled)
+        PopoverSettingsSection("Annotation") {
+            PopoverSettingsToggle("Draw-on-screen annotation", isOn: $appState.annotationEnabled)
 
             if appState.annotationEnabled {
-                SettingsToggle("Annotate while recording", isOn: $appState.annotateWhileRecording)
+                PopoverSettingsToggle("Annotate while recording", isOn: $appState.annotateWhileRecording)
 
-                SettingsRow("Capture") {
+                PopoverSettingsRow("Capture") {
                     Picker("Capture", selection: $appState.annotationCaptureScope) {
                         ForEach(CaptureScope.allCases) { scope in
                             Text(scope.label).tag(scope)
@@ -325,21 +325,21 @@ struct SettingsPage: View {
                     .labelsHidden()
                 }
 
-                SettingsToggle("Allow multiple annotations", isOn: $appState.annotationAllowMultiple)
+                PopoverSettingsToggle("Allow multiple annotations", isOn: $appState.annotationAllowMultiple)
 
-                SettingsToggle(
+                PopoverSettingsToggle(
                     "Capture when you say \u{201C}look at this\u{201D}",
                     help: "While recording, saying \u{201C}look at this\u{201D}, \u{201C}look at that\u{201D}, \u{201C}look here\u{201D}, or \u{201C}check this out\u{201D} captures the window under the cursor, inline with your words.",
                     isOn: $appState.captureOnSpokenCue
                 )
 
-                SettingsToggle(
+                PopoverSettingsToggle(
                     "Capture on click while recording",
                     help: "Each click while recording captures the window you clicked in, with the click marked, inline with your words. Clicks within a second of each other share one capture.",
                     isOn: $appState.captureOnClick
                 )
 
-                SettingsRow("Annotation shortcut") {
+                PopoverSettingsRow("Annotation shortcut") {
                     ShortcutRecorderButton(
                         initial: KeyboardShortcutModel.load(
                             key: KeyboardShortcutModel.annotateDefaultsKey,
@@ -362,15 +362,15 @@ struct SettingsPage: View {
     }
 
     private var historySection: some View {
-        SettingsSection("History") {
+        PopoverSettingsSection("History") {
             CaptureHistoryList()
         }
     }
 
     private var shortcutSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            SettingsDivider()
-            SettingsRow("Keyboard shortcut") {
+            PopoverSettingsDivider()
+            PopoverSettingsRow("Keyboard shortcut") {
                 ShortcutRecorderButton()
             }
             if appState.accessibilityBroken {
@@ -383,7 +383,7 @@ struct SettingsPage: View {
 
     private var footerSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            SettingsDivider()
+            PopoverSettingsDivider()
 
             HStack(spacing: 4) {
                 if let version = Self.appVersion {
@@ -433,7 +433,7 @@ struct SettingsPage: View {
 /// the popover sometimes resolves its separator color against the wrong
 /// appearance (showing dark-mode color in light mode and vice versa); a fixed
 /// mid-gray at low opacity reads correctly in both.
-private struct SettingsDivider: View {
+private struct PopoverSettingsDivider: View {
     var body: some View {
         Rectangle()
             .fill(Color(white: 0.624).opacity(0.14))
@@ -443,7 +443,7 @@ private struct SettingsDivider: View {
 
 // MARK: - Settings Section
 
-private struct SettingsSection<Content: View>: View {
+private struct PopoverSettingsSection<Content: View>: View {
     let title: String
     @ViewBuilder let content: Content
 
@@ -454,7 +454,7 @@ private struct SettingsSection<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            SettingsDivider()
+            PopoverSettingsDivider()
 
             Text(title)
                 .font(.caption)
@@ -467,7 +467,7 @@ private struct SettingsSection<Content: View>: View {
 
 // MARK: - Settings Row
 
-private struct SettingsRow<Content: View>: View {
+private struct PopoverSettingsRow<Content: View>: View {
     let label: String
     /// Short explanation shown as a tooltip behind an info icon — for
     /// settings whose label alone doesn't explain what they do.
@@ -502,7 +502,7 @@ private struct SettingsRow<Content: View>: View {
 
 // MARK: - Settings Toggle
 
-private struct SettingsToggle: View {
+private struct PopoverSettingsToggle: View {
     let label: String
     var help: String?
     @Binding var isOn: Bool
@@ -514,7 +514,7 @@ private struct SettingsToggle: View {
     }
 
     var body: some View {
-        SettingsRow(label, help: help) {
+        PopoverSettingsRow(label, help: help) {
             // Titled even though the row shows its own label: labelsHidden
             // keeps the title as the switch's accessibility name.
             Toggle(label, isOn: $isOn)
@@ -1273,5 +1273,24 @@ private struct SpinnerIcon: View {
         .rotationEffect(.degrees(spinning ? 360 : 0))
         .animation(.linear(duration: 1.2).repeatForever(autoreverses: false), value: spinning)
         .onAppear { spinning = true }
+    }
+}
+
+// MARK: - Settings window pages
+
+/// The rows of one of Settings' pages, or of a page inside one, as a grouped form on the window's
+/// glass (Lilt's `SettingsPageContent`).
+struct SettingsPageContent: View {
+    let page: SettingsPage
+    var subpage: SettingsSubpage? = nil
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("Page", value: subpage?.title ?? page.title)
+            }
+        }
+        .formStyle(SettingsFormStyle())
+        .buttonStyle(SettingsButtonStyle())
     }
 }

@@ -1,0 +1,195 @@
+import AppKit
+import SwiftUI
+
+/// What the Settings window tells its content about itself: where its buttons sit, which the
+/// page's title lines up with, and its corner, which the glass under it takes.
+@MainActor
+final class SettingsChrome: ObservableObject {
+    /// The window's buttons' centre down from its top.
+    @Published var titleCentre = SettingsMetrics.titleCentre
+    /// Whether the window is on screen: a page asked for while it isn't waits for it.
+    @Published var isShown = false
+    /// The window's name for the Window menu and Mission Control, the page's title.
+    var setTitle: (String) -> Void = { _ in }
+}
+
+/// Relay's Settings window: Lilt's Settings (Lilt/Views/SettingsWindow.swift) as a window of
+/// Relay's own rather than SwiftUI's `Settings` scene.
+///
+/// Lilt opens its scene through `openSettings`, captured from its panel, which is up from launch to
+/// quit. Relay's panel isn't: its content leaves the window while it's closed (so its views see
+/// `onDisappear` and its key monitor comes off), and Settings has to open from the status item's
+/// right-click with no panel at all. The scene's own way in from AppKit, `showSettingsWindow:`,
+/// now only logs "Please use SettingsLink". And Relay is an accessory app opening Settings from a
+/// nonactivating panel: a window it owns is one it can activate for, order front and make key in
+/// that order, the way the panel itself does, rather than leaving it to the scene.
+@MainActor
+final class SettingsWindowController: NSObject, NSWindowDelegate {
+    let route = SettingsRoute()
+    private let chrome = SettingsChrome()
+    private let makeContent: (SettingsRoute, SettingsChrome) -> AnyView
+    private var window: SettingsWindow?
+    private var hosting: NSView?
+
+    /// The window became key: the caller closes a transient panel and refreshes what Settings
+    /// reads from the system (permissions).
+    var onDidBecomeKey: (() -> Void)?
+    /// The window closed: a shortcut recorder left armed has to give the shortcuts back.
+    var onDidClose: (() -> Void)?
+
+    init(content: @escaping (SettingsRoute, SettingsChrome) -> some View) {
+        makeContent = { AnyView(content($0, $1)) }
+        super.init()
+    }
+
+    var isShown: Bool { window?.isVisible == true }
+    var isKey: Bool { window?.isKeyWindow == true }
+
+    /// Brings Settings up on `page`, inside `path`, or on the page it was left on.
+    func show(_ page: SettingsPage? = nil, _ path: [SettingsSubpage] = []) {
+        if let page { route.ask(page, path) }
+        let window = self.window ?? makeWindow()
+        attachContent(to: window)
+        // Activated before it's made key, as the panel does: a background app that makes its
+        // window key without being active is flagged as a key thief by the WindowServer. Forced,
+        // as the panel's is: the gear's click comes through a nonactivating panel, and the status
+        // item's right-click from MenuBarAgent, neither Relay's own input to grant a cooperative
+        // request.
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless()
+        chrome.isShown = true
+    }
+
+    /// Makes the window key again, Relay active, after the panel opened over it has closed.
+    func makeKey() {
+        guard let window, window.isVisible else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    func close() {
+        window?.performClose(nil)
+    }
+
+    // MARK: The window
+
+    private static let frameName = "RelaySettings"
+
+    private func makeWindow() -> SettingsWindow {
+        let size = NSSize(width: SettingsMetrics.windowWidth, height: SettingsMetrics.height)
+        let window = SettingsWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.title = "Settings"
+        // Its content up under a clear title bar, no title shown there (the page's own title sits
+        // beside the buttons, the window keeping it as its name), dragged by its background.
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.isMovableByWindowBackground = true
+        // An empty unified toolbar gives the title bar System Settings' height, the window's
+        // buttons centred in it, so the page's title beside them has room above and below.
+        let toolbar = NSToolbar(identifier: "settings")
+        toolbar.showsBaselineSeparator = false
+        window.toolbar = toolbar
+        window.toolbarStyle = .unified
+        // As tall as you like, never wider: the page column is laid out at its own width.
+        window.contentMinSize = size
+        window.contentMaxSize = NSSize(width: size.width, height: .greatestFiniteMagnitude)
+        window.standardWindowButton(.zoomButton)?.isEnabled = false
+        // Brought to the Space you're on rather than sending you to the one it was left on: it's
+        // opened from the menu bar, which is on every Space.
+        window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        // Where it was left, or the middle of the screen the first time.
+        if !window.setFrameUsingName(Self.frameName) { window.center() }
+        window.setFrameAutosaveName(Self.frameName)
+
+        let corner = Self.corner(of: window) ?? SettingsMetrics.windowCorner
+        let container = SettingsContainerView(frame: NSRect(origin: .zero, size: size))
+        let surface = PanelSurfaceView(cornerRadius: corner, fallbackMaterial: .underWindowBackground)
+        surface.frame = container.bounds
+        surface.autoresizingMask = [.width, .height]
+        container.addSubview(surface)
+        window.contentView = container
+
+        chrome.titleCentre = Self.titleCentre(in: window)
+        chrome.setTitle = { [weak window] title in window?.title = title }
+        self.window = window
+        return window
+    }
+
+    /// The content comes in fresh each time the window opens, on the page it was left on, and
+    /// leaves as it closes, so its views see `onDisappear` (a shortcut recorder armed gives the
+    /// shortcuts back) and nothing in it keeps observing while it's away.
+    private func attachContent(to window: NSWindow) {
+        guard hosting == nil, let container = window.contentView else { return }
+        let view = NSHostingView(rootView: makeContent(route, chrome))
+        // The hidden title bar still counts as a safe area; the content fills the whole window.
+        view.safeAreaRegions = []
+        view.sizingOptions = []
+        view.frame = container.bounds
+        view.autoresizingMask = [.width, .height]
+        container.addSubview(view)
+        hosting = view
+    }
+
+    /// The window's buttons' centre down from its top, which the page's title lines up with.
+    private static func titleCentre(in window: NSWindow) -> CGFloat {
+        guard let button = window.standardWindowButton(.closeButton), let superview = button.superview else {
+            return SettingsMetrics.titleCentre
+        }
+        let frame = superview.convert(button.frame, to: nil)
+        return window.frame.height - frame.midY
+    }
+
+    /// The window's corner as the window server draws its edge: a toolbar's window is rounder
+    /// than a plain one on macOS 26, and glass at a guessed radius drew a second edge inside the
+    /// window's. Read through the window's own private accessor, when it has one.
+    private static func corner(of window: NSWindow) -> CGFloat? {
+        let selector = NSSelectorFromString("_cornerRadius")
+        guard window.responds(to: selector) else { return nil }
+        return (window.value(forKey: "_cornerRadius") as? NSNumber).map { CGFloat($0.doubleValue) }
+    }
+
+    // MARK: NSWindowDelegate
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        onDidBecomeKey?()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        hosting?.removeFromSuperview()
+        hosting = nil
+        chrome.isShown = false
+        onDidClose?()
+    }
+}
+
+/// Settings' window. ⌘W closes it and ⌘, (already open) does nothing more, whether or not the
+/// app's menu bar is showing: as a menu bar app Relay is usually an accessory with no menu bar of
+/// its own on screen.
+final class SettingsWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if flags == .command, event.charactersIgnoringModifiers == "w" {
+            performClose(nil)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+
+/// The window's content view: the glass, and the page drawn over it.
+private final class SettingsContainerView: NSView {
+    override var isFlipped: Bool { true }
+}

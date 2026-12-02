@@ -11,7 +11,7 @@ struct MenuBarPopover: View {
     }
 
     private var settingsPage: some View {
-        SettingsPage(showSettings: $appState.showSettings, voiceManager: appState.voiceManager, updaterManager: appState.updaterManager)
+        PopoverSettingsPage(showSettings: $appState.showSettings, voiceManager: appState.voiceManager, updaterManager: appState.updaterManager)
             .frame(width: 360, alignment: .topLeading)
     }
 
