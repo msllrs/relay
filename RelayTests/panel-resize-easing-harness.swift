@@ -15,10 +15,12 @@
 // opening under the page as it grew, the page's bottom cut off as it shrank. The popover never had
 // that: its glass and its content were one view.
 //
-// A real MenuBarPanelController shows content laid out as MenuBarPopover lays out its pages (both
-// in a clipped ZStack, the inactive one collapsed to no height), and the harness changes the
-// content's height the ways the app does:
-//   the page morph to Settings and back (`pageTransitionAnimation`, ease-in-out 0.25s),
+// A real MenuBarPanelController shows content laid out as MenuBarPopover laid out its pages when
+// Settings was one of them (both in a clipped ZStack, the inactive one collapsed to no height),
+// and the harness changes the content's height the ways the app does:
+//   a large change on a 0.25s ease-in-out and back, the old page morph to Settings: Settings is
+//     a window of its own now, but a big change on that curve is still the hardest for the window
+//     to keep up with, so it stays as the stress case,
 //   the main page growing and shrinking on a spring (the transcript's and the chips'
 //   `.snappy(duration: 0.25)`), and on the copied confirmation's 0.2s ease-in-out,
 //   a growth and a shrink with no animation at all, which the content draws at once.
@@ -192,10 +194,10 @@ struct Harness {
             var change: @MainActor () -> Void
         }
         let moves = [
-            Move(name: "page morph to Settings", animated: true, duration: 0.25) {
+            Move(name: "large ease-in-out growth (the old page morph)", animated: true, duration: 0.25) {
                 withAnimation(.easeInOut(duration: 0.25)) { model.settings = true }
             },
-            Move(name: "page morph back to the main page", animated: true, duration: 0.25) {
+            Move(name: "large ease-in-out shrink back", animated: true, duration: 0.25) {
                 withAnimation(.easeInOut(duration: 0.25)) { model.settings = false }
             },
             Move(name: "transcript growing on a spring", animated: true, duration: 0.25) {

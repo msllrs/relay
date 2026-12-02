@@ -35,13 +35,6 @@ final class ReferencePopover: NSObject, NSPopoverDelegate {
         }
     }
 
-    func popoverDidShow(_ notification: Notification) { appState.popoverVisible = true }
-
-    func popoverDidClose(_ notification: Notification) {
-        appState.popoverVisible = false
-        appState.showSettings = false
-    }
-
     /// Production's: caps the popover at 85% of the screen's visible height, so a ScrollView gets
     /// a finite proposal.
     private final class MaxHeightHostingController<Content: View>: NSHostingController<Content> {

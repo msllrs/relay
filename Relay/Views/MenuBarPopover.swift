@@ -3,52 +3,25 @@ import SwiftUI
 
 struct MenuBarPopover: View {
     @EnvironmentObject var appState: AppState
-    private var showSettings: Bool { appState.showSettings }
-
-    private var mainPage: some View {
-        MainPage(showSettings: $appState.showSettings)
-            .frame(width: 360, alignment: .topLeading)
-    }
-
-    private var settingsPage: some View {
-        PopoverSettingsPage(showSettings: $appState.showSettings, voiceManager: appState.voiceManager, updaterManager: appState.updaterManager)
-            .frame(width: 360, alignment: .topLeading)
-    }
 
     var body: some View {
-        // Both pages always exist. The active page drives height via fixedSize;
-        // the inactive page is collapsed to height 0 so it doesn't influence layout.
-        // Content cross-fades in place while the popover height animates smoothly.
-        ZStack(alignment: .topLeading) {
-            mainPage
-                .frame(height: showSettings ? 0 : nil, alignment: .top)
-                .clipped()
-                .opacity(showSettings ? 0 : 1)
-                .allowsHitTesting(!showSettings)
-
-            settingsPage
-                .frame(height: showSettings ? nil : 0, alignment: .top)
-                .clipped()
-                .opacity(showSettings ? 1 : 0)
-                .allowsHitTesting(showSettings)
-        }
-        .frame(width: 360)
-        .clipped()
-        .animation(appState.pageTransitionAnimation, value: showSettings)
-        .modifier(OptionKeyTracker())
-        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
-            var handled = false
-            for provider in providers {
-                _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                    guard let url, url.isFileURL else { return }
-                    DispatchQueue.main.async {
-                        appState.addItem(ClipboardItem.fromFileURL(url))
+        // One page: Settings is a window of its own (`SettingsWindowController`).
+        MainPage()
+            .frame(width: PanelStyle.width, alignment: .topLeading)
+            .modifier(OptionKeyTracker())
+            .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+                var handled = false
+                for provider in providers {
+                    _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                        guard let url, url.isFileURL else { return }
+                        DispatchQueue.main.async {
+                            appState.addItem(ClipboardItem.fromFileURL(url))
+                        }
                     }
+                    handled = true
                 }
-                handled = true
+                return handled
             }
-            return handled
-        }
     }
 }
 
@@ -56,7 +29,6 @@ struct MenuBarPopover: View {
 
 private struct MainPage: View {
     @EnvironmentObject var appState: AppState
-    @Binding var showSettings: Bool
     @State private var pinnedToBottom = true
     /// The engine error the banner already showed and timed out; a repeat of
     /// the same message stays hidden until a different error arrives.
@@ -100,11 +72,10 @@ private struct MainPage: View {
                         .background(.blue.opacity(0.15), in: Capsule())
                     #endif
                 }
-                    .scaleEffect(showSettings || appState.isRecording ? 0.85 : 1, anchor: .leading)
-                    .blur(radius: showSettings || appState.isRecording ? 3 : 0)
-                    .opacity(showSettings || appState.isRecording ? 0 : 1)
+                    .scaleEffect(appState.isRecording ? 0.85 : 1, anchor: .leading)
+                    .blur(radius: appState.isRecording ? 3 : 0)
+                    .opacity(appState.isRecording ? 0 : 1)
                     .offset(y: 1)
-                    .animation(appState.pageTransitionAnimation, value: showSettings)
                     .onTapGesture {
                         #if DEBUG
                         guard !appState.isDemo else {
@@ -123,13 +94,13 @@ private struct MainPage: View {
                 Spacer()
 
                 PinButton(isPinned: $appState.pinPopover)
-                    .opacity(appState.pinPopover && !showSettings && !appState.isRecording ? 1 : 0)
-                    .scaleEffect(appState.pinPopover && !showSettings && !appState.isRecording ? 1 : 0.5)
-                    .blur(radius: appState.pinPopover && !showSettings && !appState.isRecording ? 0 : 3)
+                    .opacity(appState.pinPopover && !appState.isRecording ? 1 : 0)
+                    .scaleEffect(appState.pinPopover && !appState.isRecording ? 1 : 0.5)
+                    .blur(radius: appState.pinPopover && !appState.isRecording ? 0 : 3)
                     .animation(.easeInOut(duration: 0.2), value: appState.pinPopover)
-                    .allowsHitTesting(appState.pinPopover && !showSettings && !appState.isRecording)
+                    .allowsHitTesting(appState.pinPopover && !appState.isRecording)
 
-                SettingsGearButton(showSettings: $showSettings, isRecording: appState.isRecording)
+                SettingsGearButton(isRecording: appState.isRecording)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, appState.isRecording ? 0 : 10)
@@ -306,13 +277,12 @@ private struct PinButton: View {
     }
 }
 
-// MARK: - Settings Gear / Close Button
+// MARK: - Settings Gear Button
 
-/// Gear icon that morphs into an X when settings are shown.
-/// Click gear → open settings. Click X → close settings. Option-click → quit.
+/// Gear icon that opens the Settings window, turning into a power icon while ⌥ is held.
+/// Click → open Settings. Option-click → quit.
 struct SettingsGearButton: View {
     @EnvironmentObject var appState: AppState
-    @Binding var showSettings: Bool
     var isRecording: Bool = false
     @State private var isHovered = false
     @Environment(\.optionKeyHeld) private var optionHeld
@@ -321,7 +291,7 @@ struct SettingsGearButton: View {
     private var visible: Bool { !isRecording }
 
     private var title: String {
-        optionHeld ? "Quit Relay" : showSettings ? "Close Settings" : "Settings"
+        optionHeld ? "Quit Relay" : "Settings"
     }
 
     var body: some View {
@@ -341,24 +311,15 @@ struct SettingsGearButton: View {
                     .blur(radius: optionHeld && visible ? 0 : 3)
                     .opacity(optionHeld && visible ? 1 : 0)
 
-                // Gear icon (main page, no option)
+                // Gear icon (no option)
                 Image(systemName: "gearshape")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(.secondary)
-                    .scaleEffect(!optionHeld && !showSettings && visible ? 1 : 0.5)
-                    .blur(radius: !optionHeld && !showSettings && visible ? 0 : 3)
-                    .opacity(!optionHeld && !showSettings && visible ? 1 : 0)
-
-                // X icon (settings page, no option)
-                Image(systemName: "xmark")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .scaleEffect(!optionHeld && showSettings && visible ? 1 : 0.5)
-                    .blur(radius: !optionHeld && showSettings && visible ? 0 : 3)
-                    .opacity(!optionHeld && showSettings && visible ? 1 : 0)
+                    .scaleEffect(!optionHeld && visible ? 1 : 0.5)
+                    .blur(radius: !optionHeld && visible ? 0 : 3)
+                    .opacity(!optionHeld && visible ? 1 : 0)
             }
             .animation(.easeInOut(duration: 0.25), value: optionHeld)
-            .animation(appState.pageTransitionAnimation, value: showSettings)
             .animation(.easeInOut(duration: 0.25), value: isRecording)
             .offset(y: 1)
             .frame(width: 24, height: 24)

@@ -42,7 +42,8 @@ struct HarnessContent: View {
                 control("record")
                 control("settings")
             }
-            // The settings icon switches pages, which resizes the window under the pointer.
+            // The second control resizes the window under the pointer, as the gear's switch to the
+            // Settings page did before Settings became a window (and a transcript growing does).
             if expanded { Color.clear.frame(height: 60) }
         }
         .padding(20)

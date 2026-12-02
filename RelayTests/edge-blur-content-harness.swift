@@ -30,7 +30,9 @@
 // blurred, not crossfaded; a blur of a few points already flattens a 4pt pattern to a few
 // percent.
 //
-// Since Settings' header and footer became bars the content scrolls under (see
+// Settings has since moved out of the panel into its own window; the main page keeps the same
+// bars, so the arrangement stays the measure. Since Settings' header and footer became bars the
+// content scrolls under (see
 // panel-bar-blur-harness.swift), "relay" mounts the production bars (`panelScrollBars`) with a
 // bottom bar as tall as Lilt's header bar, and both layouts are judged the same way: the band is
 // the bar and the reach past it, and the slices under the bar must be blurred. The reach itself

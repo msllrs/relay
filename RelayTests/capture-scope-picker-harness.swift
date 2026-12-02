@@ -5,28 +5,30 @@
 //
 // The bug: adding the Window scope made the segmented picker wider than
 // the row, and SwiftUI squeezed the "Capture" label into a one-letter
-// column. This lays the row out the way SettingsRow does, at the row's real
-// width, and checks the label keeps its one-line width.
+// column. Settings is a window now and the row a menu (`SettingsSelect`),
+// narrower than the segmented control; this still lays the segmented
+// control out the way the Settings window's rows lay out (`SettingsRowStyle`:
+// the label first with layout priority, a spacer of at least the row inset),
+// at a card row's real width, and checks the label keeps its one-line width.
 
 import AppKit
 import SwiftUI
 
-/// Popover width (MenuBarPopover) minus the settings page's 16pt horizontal
-/// padding on each side.
-let rowWidth: CGFloat = 360 - 16 * 2
+/// The Settings window's page column (`SettingsMetrics.pageWidth`) less the
+/// page's 16pt inset each side and the card row's 12pt inset each side.
+let rowWidth: CGFloat = 440 - 16 * 2 - 12 * 2
 
-/// Mirrors SettingsRow's layout: label, spacer, control.
+/// Mirrors SettingsRowStyle's layout: label, spacer, control.
 struct CaptureRow: View {
     @State var scope: CaptureScope = .crop
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 0) {
             Text("Capture")
-                .font(.system(size: 12))
-                .fixedSize()
+                .layoutPriority(1)
                 .background(GeometryReader { geo in
                     Color.clear.onAppear { measuredLabel = geo.size }
                 })
-            Spacer()
+            Spacer(minLength: 12)
             Picker("Capture", selection: $scope) {
                 ForEach(CaptureScope.allCases) { scope in
                     Text(scope.label).tag(scope)
@@ -57,7 +59,6 @@ struct Harness {
             // whole points, so a 45.5pt label would never reach its 46pt
             // fittingSize even with nothing squeezing it.
             let naturalHost = NSHostingView(rootView: Text("Capture")
-                .font(.system(size: 12))
                 .fixedSize()
                 .background(GeometryReader { geo in
                     Color.clear.onAppear { naturalLabel = geo.size }

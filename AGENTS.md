@@ -41,8 +41,9 @@ open ".build/Relay Dev.app"
 - `SystemAudioHelper` (`Services/SystemAudioHelper.swift`) wraps CoreAudio for input volume control
 
 ### Views
-- **MenuBarPopover** — main UI: header, record pill, transcription, footer buttons; hosts the settings page
-- **SettingsView** — settings page, dictionary editor, capture history, shortcut recorder
+- **MenuBarPopover** — main UI: header, record pill, transcription, footer buttons; the gear (and ⌘,, and a right-click on the status item) opens Settings
+- **Settings window** (`SettingsWindowController`, `Views/SettingsWindow.swift`, `SettingsForm.swift`, `SettingsStyle.swift`) — Lilt's Settings ported: a window of Relay's own with a sidebar of pages (`Models/SettingsPage.swift`), pages inside pages, a breadcrumb title bar, and rows as cards (`SettingsFormStyle`); tokens in `SettingsStyle`/`SettingsMetrics`
+- **SettingsView.swift** — the pages' rows (`SettingsPageContent`), dictionary editor, capture history, shortcut recorder
 - **PromptPillView** — idle "press <shortcut>" pill that becomes the stop button and waveform while recording
 - **TranscriptionTextView** — transcript with inline `[ref:N]` chips (**RefChipView**: hover preview, ⌥-click to remove)
 - **RecordingOverlayView** — floating recording indicator, next to the focused app's text cursor or below the menu bar icon (`recordingOverlayPosition`)

@@ -16,9 +16,11 @@
 // a 36pt blur band just inside the scroll view at each edge read as a lighter strip with a hard
 // inner edge (full strength over 80% of it), bright controls blooming into smears in it.
 //
-// The page is laid out as SettingsPage lays itself out (header, the sections' scroller, footer,
-// with the production edge treatment) inside a panel built the way MenuBarPanelController builds
-// it. The scroller holds white lines two points tall on clear; the measure is their contrast (the
+// The page is laid out as the popover's Settings page laid itself out (header, the sections'
+// scroller, footer, with the production edge treatment). Settings is a window of its own now;
+// the main page floats its header, pill and footer over the transcript with the same bars
+// (`panelScrollBars`), so the arrangement is kept as their measure. It sits inside a panel built the way MenuBarPanelController builds
+// built the way MenuBarPanelController builds it. The scroller holds white lines two points tall on clear; the measure is their contrast (the
 // mean difference between vertically adjacent pixels), as a ratio to the contrast in the middle
 // of the scroller, plus the mean luminance, which tells content showing through from bare glass.
 // Captured three times: at rest at the top, scrolled to the middle, at rest at the bottom.

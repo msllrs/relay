@@ -424,7 +424,7 @@ final class MenuBarPanelController: NSObject {
 
     /// The content was drawn at `height` this frame: the window takes the same height in the same
     /// frame, so the two move as one surface, whatever the change. Animated, that's every step of
-    /// SwiftUI's animation on its own curve (the page morph's ease, a spring, a shorter ease).
+    /// SwiftUI's animation on its own curve (an ease, a spring, a shorter ease).
     /// Unanimated (a new line of the live transcript, a chip wrapping to a new row), it's the new
     /// height at once, as production's popover takes it; easing the window after content that's
     /// already there, as the panel did, hung the footer below the window's bottom, cut off, until
@@ -434,8 +434,9 @@ final class MenuBarPanelController: NSObject {
     /// The hosting view takes that height too, along the window's top. `NSHostingView` sizes its
     /// root to the root's own animating size, not its bounds (a flexible frame on the root doesn't
     /// stretch it), and centres it in them: pinned any taller, as it was for the move, the content
-    /// dropped half the difference below the window's top, so the page morph opened on bare glass
-    /// with the page sliding up into place, and the main page slid down out of the window; pinned
+    /// dropped half the difference below the window's top, so the page morph to Settings (when it
+    /// was a page of the panel's) opened on bare glass with the page sliding up into place, and the
+    /// main page slid down out of the window; pinned
     /// any shorter, the page jumped up half a new line.
     private func contentPresented(height: CGFloat) {
         presentedHeight = height

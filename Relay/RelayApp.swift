@@ -281,14 +281,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Panel show/close (what the NSPopoverDelegate callbacks did)
 
     private func panelDidShow() {
-        appState.popoverVisible = true
         statusItem.button?.state = .on
         overlayController?.hide()
     }
 
     private func panelDidClose(_ reason: MenuBarPanelController.CloseReason) {
         lastPanelClose = ProcessInfo.processInfo.systemUptime
-        appState.popoverVisible = false
         statusItem.button?.state = .off
         // We activated to show the panel; hand focus back to the app the
         // user was in so their typing doesn't land nowhere.
@@ -318,9 +316,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Settings is taking the keyboard.
             break
         }
-        // Reset to the main page after popoverVisible is false, so the reset
-        // is instant (no invisible cross-fade a quick reopen could catch).
-        appState.showSettings = false
         if appState.isRecording, appState.showRecordingOverlay, let button = statusItem.button {
             showOverlay(below: button)
         }
