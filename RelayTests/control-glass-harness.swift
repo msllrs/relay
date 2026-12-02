@@ -173,11 +173,12 @@ struct Picture {
     }
 
     /// The strongest line along the control's sides that is unlike both what is inside it and what
-    /// is outside: a rim. Half-point columns across each side's edge (its middle half), each taken
-    /// for the lesser of its distances from the inside (3-5pt in) and the outside (3-5pt out). An
-    /// even fill is one or the other to its edge and scores nothing; glass draws a line of its own.
+    /// is outside: a rim. Half-point columns across each side's edge (4pt around its middle, where a
+    /// fully rounded end meets it), each taken for the lesser of its distances from the inside
+    /// (3-5pt in) and the outside (3-5pt out). An even fill is one or the other to its edge and
+    /// scores nothing; glass draws a line of its own.
     func rim(_ r: CGRect) -> Double {
-        let y0 = r.minY + r.height / 4, h = r.height / 2
+        let y0 = r.midY - 2, h: CGFloat = 4
         func column(_ x: CGFloat, _ w: CGFloat = 0.5) -> Double { mean(CGRect(x: x, y: y0, width: w, height: h)) }
         var best = 0.0
         for (edge, inward) in [(r.minX, CGFloat(1)), (r.maxX, CGFloat(-1))] {
