@@ -130,6 +130,11 @@ final class AppState: ObservableObject {
     @Published var showRecordingOverlay: Bool {
         didSet { UserDefaults.standard.set(showRecordingOverlay, forKey: "showRecordingOverlay") }
     }
+    /// Where the recording overlay appears: next to the text cursor (default) or under the menu
+    /// bar icon.
+    @Published var recordingOverlayPosition: RecordingOverlayPosition {
+        didSet { UserDefaults.standard.set(recordingOverlayPosition.rawValue, forKey: "recordingOverlayPosition") }
+    }
     /// Opt-out (default on): close the popover shortly after copying, once the
     /// Copied confirmation has had a moment to flash.
     @Published var closePopoverOnCopy: Bool {
@@ -479,6 +484,9 @@ final class AppState: ObservableObject {
         } else {
             self.showRecordingOverlay = UserDefaults.standard.bool(forKey: "showRecordingOverlay")
         }
+        self.recordingOverlayPosition = RecordingOverlayPosition(
+            rawValue: UserDefaults.standard.string(forKey: "recordingOverlayPosition") ?? ""
+        ) ?? .nextToText
         if UserDefaults.standard.object(forKey: "closePopoverOnCopy") == nil {
             self.closePopoverOnCopy = true
         } else {

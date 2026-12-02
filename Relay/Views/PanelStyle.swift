@@ -109,4 +109,26 @@ enum PanelStyle {
             static let tintOpacity: Double = 0.12
         }
     }
+    /// The floating recording overlay: a circle with room around it for its shadow, placed under
+    /// the status item or next to the focused app's text cursor (`RecordingOverlayPlacement`).
+    enum RecordingOverlay {
+        /// The visible circle.
+        static let circleSize: CGFloat = 36
+        /// Room on each side of the circle for its shadow; the panel is the circle plus this.
+        static let shadowPadding: CGFloat = 10
+        static let panelSize: CGFloat = circleSize + shadowPadding * 2
+
+        /// Air between the circle and the line of text it sits by (Voiced's pill gap), the same
+        /// as the panel keeps from the menu bar.
+        static let textGap: CGFloat = menuBarGap
+        /// How far outside its field a caret may be and still count as in it: apps differ in
+        /// insets and rounding.
+        static let fieldSlack: CGFloat = 4
+        /// A focused field up to this tall (a search field, a chat box) may have the overlay above
+        /// it when there's no room below; above a whole document is too far from the eye.
+        static let tallestSmallField: CGFloat = 120
+        /// How long the overlay waits for the focused app to say where its text is before it shows
+        /// under the status item instead (moving to the text if the answer comes later).
+        static let lookupDeadline: Duration = .milliseconds(250)
+    }
 }

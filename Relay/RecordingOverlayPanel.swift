@@ -5,7 +5,7 @@ import SwiftUI
 final class RecordingOverlayController {
     private let panel: NSPanel
     private let hostingView: NSHostingView<AnyView>
-    private let panelSize: CGFloat = 56 // 36pt circle + 10pt shadow padding per side
+    private let panelSize = PanelStyle.RecordingOverlay.panelSize
     private weak var statusItemButton: NSStatusBarButton?
     private var customOrigin: NSPoint?
     private var cachedDefaultOrigin: NSPoint?
@@ -16,9 +16,29 @@ final class RecordingOverlayController {
     private let visibility = OverlayVisibility()
     private var hideTask: Task<Void, Never>?
 
+    /// Next to Text: where the focused app's text is, asked once per showing.
+    private let textLookup = FocusedTextLookup()
+    /// What placed the overlay this showing; nil while it waits for the lookup, and for
+    /// Under Menu Bar Icon.
+    private var shownSource: RecordingOverlayPlacement.Source?
+    /// Waiting for the lookup's first answer before showing.
+    private var isAwaitingPlacement = false
+    /// The user dragged the overlay this showing: a late answer no longer moves it.
+    private var wasMovedThisShowing = false
+    private var lookupDeadlineTask: Task<Void, Never>?
+
+    private static let placementMetrics = RecordingOverlayPlacement.Metrics(
+        size: PanelStyle.RecordingOverlay.circleSize,
+        textGap: PanelStyle.RecordingOverlay.textGap,
+        screenMargin: PanelStyle.screenMargin,
+        fieldSlack: PanelStyle.RecordingOverlay.fieldSlack,
+        tallestSmallField: PanelStyle.RecordingOverlay.tallestSmallField
+    )
+
     init(appState: AppState) {
+        let panelSize = PanelStyle.RecordingOverlay.panelSize
         let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 56, height: 56),
+            contentRect: NSRect(x: 0, y: 0, width: panelSize, height: panelSize),
             styleMask: [.nonactivatingPanel],
             backing: .buffered,
             defer: true
@@ -34,21 +54,89 @@ final class RecordingOverlayController {
 
         let view = RecordingOverlayView(visibility: visibility).environmentObject(appState)
         let hosting = NSHostingView(rootView: AnyView(view))
-        hosting.frame = NSRect(x: 0, y: 0, width: 56, height: 56)
+        hosting.frame = NSRect(x: 0, y: 0, width: panelSize, height: panelSize)
         panel.contentView = hosting
 
         self.panel = panel
         self.hostingView = hosting
+
+        textLookup.onAnswer = { [weak self] geometry, isLater in
+            self?.textLookupAnswered(geometry, isLater: isLater)
+        }
     }
 
-    func show(below statusItemButton: NSStatusBarButton) {
+    /// Shows the overlay under the status item or, with `textApp` (Next to Text), next to that
+    /// app's text cursor once it says where that is. The overlay waits up to
+    /// `PanelStyle.RecordingOverlay.lookupDeadline` for the answer, then shows under the status
+    /// item and moves to the text if the answer comes later.
+    func show(below statusItemButton: NSStatusBarButton, nextToTextIn textApp: NSRunningApplication? = nil) {
         hideTask?.cancel()
         hideTask = nil
+        lookupDeadlineTask?.cancel()
+        lookupDeadlineTask = nil
         visibility.suppressTap = false
         self.statusItemButton = statusItemButton
-        let origin = defaultOrigin()
-        cachedDefaultOrigin = origin
-        panel.setFrameOrigin(customOrigin ?? origin)
+        cachedDefaultOrigin = defaultOrigin()
+        shownSource = nil
+        wasMovedThisShowing = false
+        isAwaitingPlacement = false
+
+        guard let textApp else {
+            textLookup.end()
+            present(at: Placement(source: .statusItem))
+            return
+        }
+        isAwaitingPlacement = true
+        // Hidden while it waits, so the first frame is already in its place.
+        panel.orderOut(nil)
+        visibility.visible = false
+        lookupDeadlineTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: PanelStyle.RecordingOverlay.lookupDeadline)
+            guard !Task.isCancelled, let self, self.isAwaitingPlacement else { return }
+            nextToTextLog.notice("No answer by the deadline: under the status item for now")
+            self.present(at: Placement(source: .statusItem))
+        }
+        textLookup.begin(app: textApp)
+    }
+
+    private typealias Placement = RecordingOverlayPlacement.Placement
+
+    private func textLookupAnswered(_ geometry: FocusedTextGeometry, isLater: Bool) {
+        let displays = NSScreen.screens.map {
+            RecordingOverlayPlacement.Display(frame: $0.frame, visibleFrame: $0.visibleFrame)
+        }
+        let placed = RecordingOverlayPlacement.place(geometry: geometry, displays: displays, metrics: Self.placementMetrics)
+        // The decision only: where the text is stays unlogged (see AGENTS.md).
+        nextToTextLog.notice("Placed by the \(placed.source.rawValue, privacy: .public)\(isLater ? " (later answer)" : "", privacy: .public)")
+        if isAwaitingPlacement {
+            present(at: placed)
+        } else if let shown = shownSource, !wasMovedThisShowing, !isDragging, dragStartMouse == nil,
+                  RecordingOverlayPlacement.isWorthMoving(from: shown, to: placed.source),
+                  let origin = panelOrigin(for: placed) {
+            // The one time the overlay moves by itself: a Chromium or Electron app started
+            // answering after its accessibility was switched on.
+            shownSource = placed.source
+            visibility.growsUpward = placed.isAbove
+            animateOrigin(to: origin)
+        }
+    }
+
+    /// The panel's origin for a placement next to the text; nil for the status item.
+    private func panelOrigin(for placed: Placement) -> NSPoint? {
+        guard let circle = placed.frame else { return nil }
+        let padding = PanelStyle.RecordingOverlay.shadowPadding
+        return NSPoint(x: circle.minX - padding, y: circle.minY - padding)
+    }
+
+    private func present(at placed: Placement) {
+        isAwaitingPlacement = false
+        lookupDeadlineTask?.cancel()
+        lookupDeadlineTask = nil
+        shownSource = placed.source
+        // Under the status item it's wherever the user last left it there.
+        let origin = panelOrigin(for: placed) ?? customOrigin ?? cachedDefaultOrigin ?? defaultOrigin()
+        visibility.growsUpward = placed.isAbove
+        panel.setFrameOrigin(origin)
         panel.orderFrontRegardless()
         installDragMonitor()
 
@@ -61,8 +149,18 @@ final class RecordingOverlayController {
         }
     }
 
+    /// Whether the overlay is placed by the text this showing (rather than under the status item,
+    /// where a drag is remembered).
+    private var isNearText: Bool {
+        shownSource != nil && shownSource != .statusItem
+    }
+
     func hide() {
-        if isDragging {
+        textLookup.end()
+        lookupDeadlineTask?.cancel()
+        lookupDeadlineTask = nil
+        isAwaitingPlacement = false
+        if isDragging, !isNearText {
             customOrigin = panel.frame.origin
         }
         dragStartOrigin = nil
@@ -176,6 +274,9 @@ final class RecordingOverlayController {
     }
 
     private func commitDragPosition() {
+        // By the text, a drag moves the overlay for this recording only.
+        wasMovedThisShowing = true
+        guard !isNearText else { return }
         let panelCenter = NSPoint(x: panel.frame.midX, y: panel.frame.midY)
         let home = defaultOrigin()
         let homeCenter = NSPoint(x: home.x + panelSize / 2, y: home.y + panelSize / 2)

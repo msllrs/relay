@@ -87,7 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .sink { [weak self] isRecording in
                 guard let self, let button = self.statusItem.button else { return }
                 if isRecording && self.appState.showRecordingOverlay && !self.menuIsShown {
-                    self.overlayController?.show(below: button)
+                    self.showOverlay(below: button)
                 } else {
                     self.overlayController?.hide()
                 }
@@ -100,7 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self else { return }
                 if self.appState.isRecording && !self.menuIsShown {
                     if showOverlay, let button = self.statusItem.button {
-                        self.overlayController?.show(below: button)
+                        self.showOverlay(below: button)
                     } else if !showOverlay {
                         self.overlayController?.hide()
                     }
@@ -268,8 +268,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // is instant (no invisible cross-fade a quick reopen could catch).
         appState.showSettings = false
         if appState.isRecording, appState.showRecordingOverlay, let button = statusItem.button {
-            overlayController?.show(below: button)
+            showOverlay(below: button)
         }
+    }
+
+    /// Shows the recording overlay where the setting puts it: next to the text cursor of the app
+    /// being typed into (the frontmost app, or the one Relay's panel was opened over), or under
+    /// the status item.
+    private func showOverlay(below button: NSStatusBarButton) {
+        var textApp: NSRunningApplication?
+        if appState.recordingOverlayPosition == .nextToText {
+            let frontmost = NSWorkspace.shared.frontmostApplication
+            textApp = frontmost?.processIdentifier == getpid() ? appState.lastExternalApp : frontmost
+        }
+        overlayController?.show(below: button, nextToTextIn: textApp)
     }
 
     private func updateIcon() {

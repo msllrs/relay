@@ -184,6 +184,22 @@ struct SettingsPage: View {
             }
             SettingsToggle("Keep popover pinned", isOn: $appState.pinPopover)
             SettingsToggle("Show recording overlay", isOn: $appState.showRecordingOverlay)
+            if appState.showRecordingOverlay {
+                SettingsRow(
+                    "Position",
+                    help: "Next to Text puts the overlay by the text cursor in the app you're typing in, or by its window when the app doesn't say where its cursor is. Relay reads only where the cursor is on screen, never your text."
+                ) {
+                    Picker("Position", selection: $appState.recordingOverlayPosition) {
+                        ForEach(RecordingOverlayPosition.allCases) { position in
+                            Text(position.label).tag(position)
+                        }
+                    }
+                    .labelsHidden()
+                    // Menu pickers size to content; without trailing alignment
+                    // the flexible frame centers them off the right edge.
+                    .frame(maxWidth: 180, alignment: .trailing)
+                }
+            }
             SettingsToggle("Clear after copying", isOn: $appState.clearStackOnCopy)
             SettingsToggle("Close popover after copying", isOn: $appState.closePopoverOnCopy)
         }
