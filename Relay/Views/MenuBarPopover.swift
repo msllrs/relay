@@ -258,7 +258,7 @@ private struct MainPage: View {
             // fire (or quit the app) mid-capture.
             guard !appState.shortcutRecorderArmed else { return [:] }
             var actions: [Int: () -> Void] = [
-                kVK_ANSI_Comma: { withAnimation(.easeInOut(duration: 0.25)) { showSettings = true } },
+                kVK_ANSI_Comma: { appState.openSettings() },
                 kVK_ANSI_Q: { NSApplication.shared.terminate(nil) },
             ]
             if hasContent {
@@ -329,9 +329,7 @@ struct SettingsGearButton: View {
             if optionHeld {
                 NSApplication.shared.terminate(nil)
             } else {
-                withAnimation(.easeInOut(duration: 0.25)) {
-                    showSettings.toggle()
-                }
+                appState.openSettings()
             }
         } label: {
             ZStack {
@@ -405,7 +403,10 @@ private final class KeyHandlerNSView: NSView {
         super.viewDidMoveToWindow()
         if window != nil && monitor == nil {
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self else { return event }
+                // Only the panel's own keys: a local monitor sees every window of Relay's, and
+                // with the panel pinned open over Settings, ⌘C in a dictionary rule's field
+                // would otherwise copy the prompt.
+                guard let self, event.window === self.window else { return event }
                 if event.modifierFlags.contains(.command) {
                     let textClaims = MainActor.assumeIsolated {
                         PopoverKeyGuard.textClaims(keyCode: Int(event.keyCode), firstResponder: event.window?.firstResponder)

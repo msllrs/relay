@@ -142,6 +142,14 @@ final class AppState: ObservableObject {
     }
     /// Signals the app delegate to close the popover (it owns the NSPopover).
     let popoverCloseRequests = PassthroughSubject<Void, Never>()
+    /// Signals the app delegate to bring up the Settings window (it owns it), on a page (inside
+    /// the pages in `path`) or, with none, on the one it was left on.
+    let settingsRequests = PassthroughSubject<(page: SettingsPage, path: [SettingsSubpage])?, Never>()
+
+    /// Brings up the Settings window, closing the menu bar panel.
+    func openSettings(_ page: SettingsPage? = nil, _ path: [SettingsSubpage] = []) {
+        settingsRequests.send(page.map { ($0, path) })
+    }
     /// Opt-in: show Relay in the Dock and app switcher. Off means menu bar only
     /// (the LSUIElement default).
     @Published var showInDock: Bool {
@@ -1931,6 +1939,7 @@ final class AppState: ObservableObject {
 ///   `add-chip`          a text capture added to the stack, as `addItem` adds it
 ///   `remove-chip`       the last chip removed, as its remove button does
 ///   `copied` / `copied-clear`  what Copy Prompt shows once copied, staying open (and clearing)
+///   `settings:<page>[/<Subpage>]`  the Settings window on that page, as a `SettingsLink` names it
 extension AppState {
     static let testHookNotification = Notification.Name("com.msllrs.relay.dev.test-hook")
 
@@ -1995,6 +2004,10 @@ extension AppState {
             showCopied(closePopover: false, clearStack: false)
         case "copied-clear":
             showCopied(closePopover: false, clearStack: true)
+        case let link where link.hasPrefix("settings:"):
+            guard let url = URL(string: "\(SettingsLink.scheme)://" + link.dropFirst(9)),
+                  let target = SettingsLink.target(url) else { return }
+            openSettings(target.page, target.subpage.map { [$0] } ?? [])
         default:
             NSLog("Unknown test hook: %@", command)
         }

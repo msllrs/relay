@@ -6,8 +6,16 @@ struct RelayApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
 
     var body: some Scene {
-        // No visible scenes — everything is driven by the status item
+        // No visible scenes: everything is driven by the status item, and Settings is a window
+        // of Relay's own (`SettingsWindowController`). The empty scene keeps SwiftUI's menu bar,
+        // whose Settings… item (shown while Relay is in the Dock) opens that window instead.
         Settings { EmptyView() }
+            .commands {
+                CommandGroup(replacing: .appSettings) {
+                    Button("Settings…") { delegate.openSettings() }
+                        .keyboardShortcut(",")
+                }
+            }
     }
 }
 
@@ -21,6 +29,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var dotLayer: CALayer?
     private var dotGeneration = 0
     private var overlayController: RecordingOverlayController?
+    private var settingsWindow: SettingsWindowController!
+    /// Whether the Settings window was Relay's key window when the panel opened over it, so
+    /// closing the panel gives the keyboard back to Settings rather than to the app before.
+    private var settingsWasKeyUnderPanel = false
     #if DEBUG
     /// Production's popover in place of the panel, to measure against (see `ReferencePopover`).
     private var referencePopover: ReferencePopover?
@@ -67,6 +79,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
         panel.onDidShow = { [weak self] in self?.panelDidShow() }
         panel.onDidClose = { [weak self] reason in self?.panelDidClose(reason) }
+
+        settingsWindow = SettingsWindowController { [appState] route, chrome in
+            SettingsView(route: route, chrome: chrome).environmentObject(appState)
+        }
+        settingsWindow.onDidBecomeKey = { [weak self] in self?.settingsDidBecomeKey() }
+        settingsWindow.onDidClose = { [weak self] in self?.settingsDidClose() }
+        cancellables.append(appState.settingsRequests
+            .sink { [weak self] asked in
+                self?.openSettings(asked?.page, asked?.path ?? [])
+            })
 
         // Close the panel when AppState asks (e.g. after copying)
         cancellables.append(appState.popoverCloseRequests
@@ -199,13 +221,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
-        // Right-click jumps straight to settings — except in click-to-record
+        // Right-click jumps straight to Settings — except in click-to-record
         // mode, where right-click is the only mouse path to the main panel.
         if isRightClick, !appState.startRecordingOnMenubarClick {
-            appState.showSettings = true
-            if !panel.isShown {
-                showPanel()
-            }
+            openSettings()
             return
         }
 
@@ -228,8 +247,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func showPanel() {
         guard let button = statusItem.button else { return }
+        settingsWasKeyUnderPanel = NSApp.isActive && settingsWindow.isKey
         // Activates Relay and makes the panel key itself, as the popover did.
         panel.show(below: button)
+    }
+
+    // MARK: - Settings window
+
+    /// Brings up the Settings window on `page` (or where it was left), Relay active and the window
+    /// in front, and closes the menu bar panel, pinned or not: Settings takes over from it.
+    func openSettings(_ page: SettingsPage? = nil, _ path: [SettingsSubpage] = []) {
+        if panel.isShown { panel.close(.handedOff) }
+        settingsWindow.show(page, path)
+    }
+
+    /// Settings in front: a transient panel left open over it goes, as a click elsewhere closes
+    /// it, and what Settings shows about permissions is read again.
+    private func settingsDidBecomeKey() {
+        if panel.isShown, !appState.pinPopover { panel.close(.handedOff) }
+        appState.refreshAccessibilityStatus()
+    }
+
+    /// A shortcut recorder still armed as the window closed gives the shortcuts back. Its own
+    /// `onDisappear` does that as the content leaves; this is for when that hasn't run.
+    private func settingsDidClose() {
+        DispatchQueue.main.async { [appState] in
+            guard appState.shortcutRecorderArmed else { return }
+            appState.shortcutRecorderArmed = false
+            appState.hotkeyManager?.resumeMonitors()
+        }
     }
 
     // MARK: - Panel show/close (what the NSPopoverDelegate callbacks did)
@@ -246,7 +292,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.button?.state = .off
         // We activated to show the panel; hand focus back to the app the
         // user was in so their typing doesn't land nowhere.
+        let backToSettings = settingsWasKeyUnderPanel && settingsWindow.isShown
+        settingsWasKeyUnderPanel = false
         switch reason {
+        case _ where backToSettings && reason != .appDeactivated:
+            // Opened over Settings while it had the keyboard: give it back to Settings.
+            settingsWindow.makeKey()
         case .requested:
             if NSApp.isActive, let previous = appState.lastExternalApp {
                 previous.activate()
@@ -262,6 +313,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         case .appDeactivated:
             // Another app is already active.
+            break
+        case .handedOff:
+            // Settings is taking the keyboard.
             break
         }
         // Reset to the main page after popoverVisible is false, so the reset

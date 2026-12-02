@@ -188,6 +188,8 @@ final class MenuBarPanelController: NSObject {
         case clickedOutside
         /// Relay stopped being the active app while transient.
         case appDeactivated
+        /// Another of Relay's windows takes over (Settings): focus stays in Relay.
+        case handedOff
     }
 
     let panel: MenuBarPanel
