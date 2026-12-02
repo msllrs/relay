@@ -53,8 +53,10 @@ struct SettingsView: View {
                 .ignoresSafeArea()
         }
         .ignoresSafeArea()
-        // Escape goes back a page wherever the keyboard is, the sidebar too.
+        // Escape goes back a page wherever the keyboard is: what the window's own
+        // `cancelOperation` hears (`SettingsWindow`), and the sidebar's exit command.
         .onExitCommand { goBack() }
+        .onChange(of: chrome.backRequests) { goBack() }
         .onAppear { chrome.setTitle(path.last?.title ?? page.title) }
         .onChange(of: path.last?.title ?? page.title) { _, title in chrome.setTitle(title) }
         .onChange(of: page) { _, page in route.remember(page) }

@@ -289,7 +289,9 @@ private struct SettingsCard: View {
                     .padding(.horizontal, SettingsMetrics.rowInset)
                     .padding(.bottom, SettingsMetrics.titleGap)
             }
-            if !section.content.isEmpty {
+            if section.content.first?.containerValues.settingsBare == true {
+                section.content
+            } else if !section.content.isEmpty {
                 let shape = RoundedRectangle(cornerRadius: SettingsMetrics.cardCorner, style: .continuous)
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(section.content.enumerated()), id: \.element.id) { index, row in
@@ -348,6 +350,11 @@ final class SettingsDisclosure: ObservableObject {
     static let shared = SettingsDisclosure()
     @Published private(set) var count = 0
     func changed() { count &+= 1 }
+}
+
+extension ContainerValues {
+    /// A row Settings' form draws as it is, with no card or inset round it (About's header).
+    @Entry var settingsBare: Bool = false
 }
 
 extension AnyTransition {

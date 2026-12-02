@@ -1,10 +1,449 @@
 import SwiftUI
 
+// MARK: - Pages
+
+/// The rows of one of Settings' pages, or of a page inside one, as a grouped form on the window's
+/// glass (Lilt's `SettingsPageContent`, Lilt/Views/SettingsView.swift). Every row reads and writes
+/// the same AppState property, and so the same UserDefaults key, as the popover's settings did.
+struct SettingsPageContent: View {
+    let page: SettingsPage
+    var subpage: SettingsSubpage? = nil
+    @EnvironmentObject private var appState: AppState
+
+    var body: some View {
+        Form {
+            if let subpage {
+                switch subpage {
+                case .audio: AudioSettings(voiceManager: appState.voiceManager)
+                case .annotation: AnnotationSettings()
+                }
+            } else {
+                switch page {
+                case .general: GeneralSettings()
+                case .recording: RecordingSettings(voiceManager: appState.voiceManager)
+                case .afterDictation: AfterDictationSettings()
+                case .prompt: PromptSettings()
+                case .capture: CaptureSettings()
+                case .dictionary: DictionarySettings()
+                case .history: HistorySettings()
+                case .shortcuts: ShortcutSettings()
+                case .integrations: IntegrationSettings()
+                case .about: AboutSettings(updaterManager: appState.updaterManager)
+                }
+            }
+        }
+        .formStyle(SettingsFormStyle())
+        .buttonStyle(SettingsButtonStyle())
+    }
+}
+
+/// Relay itself: whether it opens at login, where it shows, and what its menu bar item does.
+private struct GeneralSettings: View {
+    @EnvironmentObject private var appState: AppState
+
+    var body: some View {
+        Section {
+            Toggle("Launch at login", isOn: $appState.launchAtLogin)
+            Toggle("Show in Dock", isOn: $appState.showInDock)
+        } footer: {
+            // Only when macOS turned the change down: the switch has gone back to what it was.
+            if let message = appState.launchAtLoginErrorMessage {
+                Text("Couldn't update the login item: \(message)")
+            }
+        }
+        SettingsSection("Menu Bar") {
+            Toggle(isOn: $appState.startRecordingOnMenubarClick) {
+                SettingsLabel("Start recording on menu bar click", info: "A click on Relay's menu bar icon starts or stops a recording. Right-click it to open the panel.")
+            }
+            Toggle(isOn: $appState.pinPopover) {
+                SettingsLabel("Keep popover pinned", info: "The panel stays open when you click somewhere else. Press Esc or click the pin to close it.")
+            }
+        }
+    }
+}
+
+/// How a recording starts and stops, and what shows while it runs; the microphone and engine
+/// further in, on Audio.
+private struct RecordingSettings: View {
+    @EnvironmentObject private var appState: AppState
+    @ObservedObject var voiceManager: VoiceManager
+
+    var body: some View {
+        Section {
+            Toggle(isOn: $appState.pushToTalk) {
+                SettingsLabel("Push-to-talk", info: "Hold the dictation shortcut while you speak; letting go stops the recording.")
+            }
+            Toggle(isOn: $appState.autoStopOnSilence.disclosing) {
+                SettingsLabel("Auto-stop after silence", info: "Ends the recording once you've stopped talking for a moment. Push-to-talk recordings end when you let go instead.")
+            }
+            if appState.autoStopOnSilence {
+                SettingsSelect("Stop after", selection: $appState.autoStopSilenceDuration, choices: [1.5, 3.0, 5.0, 10.0]) { seconds in
+                    seconds.formatted(.number.precision(.fractionLength(0...1))) + "s"
+                }
+            }
+        }
+        Section {
+            Toggle("Show recording overlay", isOn: $appState.showRecordingOverlay.disclosing)
+            if appState.showRecordingOverlay {
+                SettingsSelect(
+                    "Position",
+                    info: "Next to Text puts the overlay by the text cursor in the app you're typing in, or by its window when the app doesn't say. Relay reads only where the cursor is on screen, never your text.",
+                    selection: $appState.recordingOverlayPosition,
+                    choices: RecordingOverlayPosition.allCases,
+                    title: \.label
+                )
+            }
+        }
+        Section {
+            Toggle("Play start and stop sounds", isOn: $appState.recordingSounds.disclosing)
+            if appState.recordingSounds {
+                SettingsSelect("Sound", selection: $appState.recordingSoundTheme, choices: RecordingSoundTheme.allCases, title: \.label)
+            }
+        }
+        Section {
+            SettingsSubpageLink(subpage: .audio, value: voiceManager.selectedEngineType.label)
+        }
+    }
+}
+
+/// Recording ▸ Audio: the speech engine and its model, the microphone, and what Relay does to the
+/// Mac's audio while it records.
+private struct AudioSettings: View {
+    @EnvironmentObject private var appState: AppState
+    @ObservedObject var voiceManager: VoiceManager
+
+    var body: some View {
+        Section {
+            LabeledContent {
+                HStack(spacing: SettingsStyle.Space.sm) {
+                    if voiceManager.currentEngineNeedsDownload || voiceManager.isDownloading || voiceManager.downloadComplete {
+                        EngineDownloadButton(voiceManager: voiceManager)
+                    } else if appState.isDemo {
+                        EngineDownloadButton(voiceManager: voiceManager, demo: true)
+                    }
+                    SettingsSelectMenu(name: "Engine", selection: $voiceManager.selectedEngineType, title: \.label) {
+                        ForEach(SpeechEngineType.availableCases) { engine in
+                            Text(engine.label).tag(engine)
+                        }
+                    }
+                    // Not while a recording is using it.
+                    .disabled(voiceManager.isRecording)
+                }
+            } label: {
+                SettingsLabel("Engine", speaksTitle: false)
+                    .settingsDimmed(voiceManager.isRecording)
+            }
+            SettingsSelect("Input", selection: $appState.selectedInputDeviceID, title: inputName) {
+                Text("System Default").tag(UInt32(0))
+                ForEach(appState.availableInputDevices) { device in
+                    Text(device.name).tag(device.id)
+                }
+            }
+        }
+        Section {
+            Toggle(isOn: $appState.warmCapturePreRoll) {
+                SettingsLabel("Instant start", info: "Keeps the mic armed while idle, so recordings include the half-second before you press the shortcut and first words never get clipped. macOS shows the mic indicator the whole time.")
+            }
+            Toggle(isOn: $appState.maxMicOnRecord) {
+                SettingsLabel("Raise mic volume while recording", info: "Turns the input volume up to full while recording, then puts your level back.")
+            }
+            Toggle(isOn: $appState.duckAudioOnRecord) {
+                SettingsLabel("Duck system audio while recording", info: "Lowers the output volume while recording so playback doesn't bleed into the mic, then restores it.")
+            }
+        }
+    }
+
+    private func inputName(_ id: UInt32) -> String {
+        appState.availableInputDevices.first { $0.id == id }?.name ?? "System Default"
+    }
+}
+
+/// What happens to the prompt once a dictation ends: copied, pasted where you were typing, and
+/// what's cleared after.
+private struct AfterDictationSettings: View {
+    @EnvironmentObject private var appState: AppState
+
+    var body: some View {
+        // Copying, and pasting the copy, on one card: the paste rows go with the copy.
+        Section {
+            Toggle("Auto-copy the prompt", isOn: $appState.autoCopy.disclosing)
+            if appState.autoCopy {
+                Toggle("Auto-paste into the focused field", isOn: $appState.autoPasteAfterCopy.disclosing)
+                if appState.autoPasteAfterCopy {
+                    Toggle(isOn: $appState.sendAfterPasteWithShift) {
+                        SettingsLabel("Hold ⇧ to send after pasting", info: "Holding Shift as the paste lands also presses Return, so you can dictate straight into a chat and send it.")
+                    }
+                    Toggle(isOn: $appState.restoreClipboardAfterPaste) {
+                        SettingsLabel("Restore the clipboard after pasting", info: "Puts back what was on the clipboard before the dictation once the paste lands. Anything you copy in the meantime wins.")
+                    }
+                }
+            }
+        } footer: {
+            // Pasting needs Accessibility, as the shortcuts do.
+            if appState.autoCopy, appState.autoPasteAfterCopy {
+                AccessibilityBanner()
+            }
+        }
+        Section {
+            Toggle("Clear after copying", isOn: $appState.clearStackOnCopy)
+            Toggle("Close popover after copying", isOn: $appState.closePopoverOnCopy)
+        }
+    }
+}
+
+/// How the prompt is put together from the dictation and what was captured with it.
+private struct PromptSettings: View {
+    @EnvironmentObject private var appState: AppState
+
+    var body: some View {
+        Section {
+            SettingsSelect("Format", selection: $appState.promptFormat, choices: PromptFormat.allCases, title: \.label)
+            SettingsSelect("Voice note", selection: $appState.voiceNotePosition, choices: VoiceNotePosition.allCases, title: \.label)
+        }
+        Section {
+            SettingsSelect(
+                "Transcript",
+                info: "Raw is word for word, Clean strips filler words, and Formatted also fixes capitalization and punctuation. AI Polish resolves self-corrections too, with Apple's on-device model; it needs Apple Intelligence.",
+                selection: $appState.transcriptEnhancement,
+                title: \.label
+            ) {
+                ForEach(TranscriptEnhancement.allCases) { level in
+                    if level == .aiPolish && !FoundationModelsEnhancer.isAvailable {
+                        // Visible but disabled beats hidden: the feature is discoverable and the
+                        // label says what's missing.
+                        Text("AI Polish (needs Apple Intelligence)")
+                            .tag(level)
+                            .selectionDisabled()
+                    } else {
+                        Text(level.label).tag(level)
+                    }
+                }
+            }
+            Toggle(isOn: $appState.resolveSelfCorrections) {
+                SettingsLabel("Fix self-corrections", info: "Resolves spoken corrections, so \u{201C}padding 20 pixels, scratch that, 8 pixels\u{201D} becomes \u{201C}padding 8 pixels\u{201D}. It runs on your Mac, with Apple's on-device model where Apple Intelligence is on.")
+            }
+        }
+    }
+}
+
+/// What's captured alongside a dictation; annotation further in.
+private struct CaptureSettings: View {
+    @EnvironmentObject private var appState: AppState
+
+    var body: some View {
+        Section {
+            Toggle(isOn: $appState.captureClipboardOnStart) {
+                SettingsLabel("Capture clipboard on start", info: "Whatever is on the clipboard when a recording starts is added as a context item.")
+            }
+            Toggle("Add screenshots taken while recording", isOn: $appState.captureScreenshotsWhileRecording)
+        } footer: {
+            if appState.needsFilesPermission {
+                SettingsPermissionBanner.files
+            }
+        }
+        Section {
+            SettingsSubpageLink(subpage: .annotation, value: appState.annotationEnabled ? "On" : "Off")
+        }
+    }
+}
+
+/// Capture ▸ Annotation: drawing on screen, and the captures it and a recording make.
+private struct AnnotationSettings: View {
+    @EnvironmentObject private var appState: AppState
+
+    var body: some View {
+        Section {
+            Toggle("Draw on screen to annotate", isOn: $appState.annotationEnabled.disclosing)
+        } footer: {
+            if appState.annotationEnabled {
+                VStack(alignment: .leading, spacing: SettingsStyle.Space.sm) {
+                    SettingsLink.text("Press the annotation shortcut, set in [Shortcuts](\(SettingsLink.url(.shortcuts))), and draw.")
+                    if appState.needsScreenRecordingPermission {
+                        SettingsPermissionBanner.screenRecording
+                    }
+                }
+            }
+        }
+        if appState.annotationEnabled {
+            Section {
+                Toggle("Annotate while recording", isOn: $appState.annotateWhileRecording)
+                SettingsSelect("Capture", selection: $appState.annotationCaptureScope, choices: CaptureScope.allCases, title: \.label)
+                Toggle("Allow multiple annotations", isOn: $appState.annotationAllowMultiple)
+            }
+            SettingsSection("While Recording") {
+                Toggle(isOn: $appState.captureOnSpokenCue) {
+                    SettingsLabel("Capture when you say \u{201C}look at this\u{201D}", info: "Saying \u{201C}look at this\u{201D}, \u{201C}look at that\u{201D}, \u{201C}look here\u{201D} or \u{201C}check this out\u{201D} captures the window under the pointer, inline with your words.")
+                }
+                Toggle(isOn: $appState.captureOnClick) {
+                    SettingsLabel("Capture on click", info: "Each click captures the window you clicked in, the click marked, inline with your words. Clicks within a second of each other share one capture.")
+                }
+            }
+        }
+    }
+}
+
+/// Words removed, replaced and boosted in every transcript.
+private struct DictionarySettings: View {
+    @EnvironmentObject private var appState: AppState
+
+    var body: some View {
+        DictionaryEditor()
+        Section {
+            Toggle(isOn: $appState.learnFromCorrections) {
+                SettingsLabel("Learn from corrections", info: "After an auto-paste, Relay checks the field once and adds words you've fixed twice to Boost. It all stays on your Mac.")
+            }
+        }
+    }
+}
+
+/// What's been captured and copied lately, a click away from the clipboard again.
+private struct HistorySettings: View {
+    var body: some View {
+        CaptureHistoryList()
+    }
+}
+
+/// The global shortcuts: dictation's and annotation's.
+private struct ShortcutSettings: View {
+    @EnvironmentObject private var appState: AppState
+
+    var body: some View {
+        Section {
+            LabeledContent {
+                ShortcutRecorderButton(name: "Dictate")
+            } label: {
+                SettingsLabel("Dictate", info: "Press a key combination, press and release one modifier key such as Right \u{2325}, or double-tap a modifier such as \u{2318}.", speaksTitle: false)
+            }
+            LabeledContent {
+                ShortcutRecorderButton(
+                    name: "Annotate",
+                    initial: KeyboardShortcutModel.load(key: KeyboardShortcutModel.annotateDefaultsKey, fallback: .annotateDefault),
+                    defaultShortcut: .annotateDefault,
+                    onUpdate: { state, shortcut in state.hotkeyManager?.updateAnnotateShortcut(shortcut) },
+                    conflictingShortcut: { KeyboardShortcutModel.load() },
+                    allowsLoneModifier: false
+                )
+            } label: {
+                SettingsLabel("Annotate", info: "Press a key combination, or double-tap a modifier key such as \u{2318}.", speaksTitle: false)
+            }
+            // The annotation shortcut does nothing while annotation is off.
+            .disabled(!appState.annotationEnabled)
+        } footer: {
+            VStack(alignment: .leading, spacing: SettingsStyle.Space.sm) {
+                if !appState.annotationEnabled {
+                    SettingsLink.text("Annotate works once [Annotation](\(SettingsLink.url(.capture, .annotation))) is on.")
+                }
+                AccessibilityBanner()
+            }
+        }
+    }
+}
+
+/// Other apps reaching Relay: Claude Code through the MCP bridge, Siri and Shortcuts through
+/// relay:// links.
+private struct IntegrationSettings: View {
+    @EnvironmentObject private var appState: AppState
+
+    var body: some View {
+        SettingsSection("Claude Code") {
+            Toggle(isOn: $appState.mcpBridgeEnabled.disclosing) {
+                SettingsLabel("MCP bridge", info: "Lets Claude Code fetch what you've captured through the MCP server bundled with Relay.")
+            }
+            if appState.mcpBridgeEnabled {
+                MCPSetupHint()
+            }
+        }
+        SettingsSection("Siri") {
+            Toggle(isOn: $appState.siriActivationEnabled.disclosing) {
+                SettingsLabel("Siri voice activation", info: "Lets relay:// links start and stop recordings, as a Siri shortcut opening them does. Off, Relay ignores them.")
+            }
+            if appState.siriActivationEnabled {
+                SiriSetupHint()
+            }
+        }
+    }
+}
+
+/// Relay's version, updates, and where it comes from.
+private struct AboutSettings: View {
+    @ObservedObject var updaterManager: UpdaterManager
+
+    private static let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+    private static let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
+    private static let name = Bundle.main.infoDictionary?["CFBundleDisplayName"] as? String ?? "Relay"
+    /// The icon from the bundle, the dev build's inverted one in a dev build.
+    private static let icon = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
+
+    var body: some View {
+        Section {
+            VStack(spacing: SettingsStyle.Space.sm) {
+                Image(nsImage: Self.icon)
+                    .resizable()
+                    .frame(width: SettingsMetrics.aboutIcon, height: SettingsMetrics.aboutIcon)
+                    .accessibilityHidden(true)
+                Text(Self.name)
+                    .font(.title2.weight(.semibold))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, SettingsStyle.Space.sm)
+            .accessibilityElement(children: .combine)
+            // On the window's glass itself, as Lilt's About header is, not on a card.
+            .containerValue(\.settingsBare, true)
+        }
+        Section {
+            // The version and build as a row over Software Update, as the system's apps list
+            // theirs. Selectable, to copy into a report.
+            LabeledContent("Version") {
+                Text("\(Self.version) (\(Self.build))")
+                    .font(.system(.body, design: .monospaced))
+                    .textSelection(.enabled)
+            }
+            LabeledContent("Software Update") {
+                Button("Check Now") { updaterManager.checkForUpdates() }
+                    .disabled(!updaterManager.canCheckForUpdates)
+            }
+        }
+        Section {
+            // The tagged release, so its notes are one click away.
+            if let notes = URL(string: "https://github.com/msllrs/relay/releases/tag/v\(Self.version)") {
+                SettingsExternalLink("Release Notes", value: "v\(Self.version)", url: notes)
+            }
+            if let x = URL(string: "https://x.com/msllrs") {
+                SettingsExternalLink("@msllrs", url: x)
+            }
+            if let github = URL(string: "https://github.com/msllrs/relay") {
+                SettingsExternalLink("GitHub", url: github)
+            }
+        }
+        Section {
+            LabeledContent("Quit Relay") {
+                Button("Quit") { NSApplication.shared.terminate(nil) }
+            }
+        }
+    }
+}
+
+// MARK: - Links in words
+
+extension SettingsLink {
+    /// `markdown` as a footer's words, its links made from `url(_:_:)` read as links in the label
+    /// colour and underlined, as Lilt's footers are: on the glass the accent, or the link blue,
+    /// can come out as light as the grey round it.
+    static func text(_ markdown: String) -> Text {
+        guard var words = try? AttributedString(markdown: markdown) else { return Text(markdown) }
+        for run in words.runs where run.link != nil {
+            words[run.range].foregroundColor = .primary
+            words[run.range].underlineStyle = .single
+        }
+        return Text(words)
+    }
+}
+
 // MARK: - Dictionary Editor
 
-/// Word removal and replacement rules with a live preview. The preview runs
-/// the exact same applier as the transcript pipeline, so what you see is what
-/// dictation does.
+/// Word removal and replacement rules with a live preview: the mode's rules as rows of one card,
+/// and a card to try them on. The preview runs the exact same applier as the transcript pipeline,
+/// so what you see is what dictation does.
 private struct DictionaryEditor: View {
     @EnvironmentObject var appState: AppState
     @State private var mode: Mode = .replace
@@ -14,62 +453,62 @@ private struct DictionaryEditor: View {
         case remove = "Remove"
         case replace = "Replace"
         case boost = "Boost"
+
+        var footer: String {
+            switch self {
+            case .remove: "Words or patterns taken out of every transcript."
+            case .replace: "Words swapped for others in every transcript."
+            case .boost: "Names and jargon the speech engines should recognize."
+            }
+        }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Picker("Mode", selection: $mode) {
+        Section {
+            Picker("Rules", selection: $mode.disclosing) {
                 ForEach(Mode.allCases, id: \.self) { mode in
                     Text(mode.rawValue).tag(mode)
                 }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
+            .frame(maxWidth: .infinity)
 
             switch mode {
             case .remove:
                 ForEach($appState.wordRemovals) { $rule in
-                    HStack(spacing: 6) {
+                    HStack(spacing: SettingsStyle.Space.sm) {
                         Toggle("Rule enabled", isOn: $rule.isEnabled)
                             .toggleStyle(.checkbox)
                             .labelsHidden()
-                        TextField("word or regex", text: $rule.pattern)
+                        TextField("Word or regex", text: $rule.pattern)
                             .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 11))
                         deleteButton { appState.wordRemovals.removeAll { $0.id == rule.id } }
                     }
                 }
-                addButton("Add removal") {
-                    appState.wordRemovals.append(WordRemovalRule())
-                }
+                addButton("Add Removal") { appState.wordRemovals.append(WordRemovalRule()) }
             case .replace:
                 ForEach($appState.wordRemappings) { $rule in
-                    HStack(spacing: 6) {
+                    HStack(spacing: SettingsStyle.Space.sm) {
                         Toggle("Rule enabled", isOn: $rule.isEnabled)
                             .toggleStyle(.checkbox)
                             .labelsHidden()
-                        TextField("match", text: $rule.match)
+                        TextField("Match", text: $rule.match)
                             .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 11))
                         Image(systemName: "arrow.right")
-                            .font(.system(size: 9))
+                            .font(.callout)
                             .foregroundStyle(.tertiary)
-                        TextField("replacement", text: $rule.replacement)
+                            .accessibilityHidden(true)
+                        TextField("Replacement", text: $rule.replacement)
                             .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 11))
                         deleteButton { appState.wordRemappings.removeAll { $0.id == rule.id } }
                     }
                 }
-                addButton("Add replacement") {
-                    appState.wordRemappings.append(WordRemappingRule())
-                }
+                addButton("Add Replacement") { appState.wordRemappings.append(WordRemappingRule()) }
             case .boost:
-                Text("Names and jargon the speech engines should recognize.")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
                 ForEach(appState.vocabularyTerms.indices, id: \.self) { index in
-                    HStack(spacing: 6) {
-                        TextField("term", text: Binding(
+                    HStack(spacing: SettingsStyle.Space.sm) {
+                        TextField("Term", text: Binding(
                             get: { appState.vocabularyTerms.indices.contains(index) ? appState.vocabularyTerms[index] : "" },
                             set: { newValue in
                                 if appState.vocabularyTerms.indices.contains(index) {
@@ -78,7 +517,6 @@ private struct DictionaryEditor: View {
                             }
                         ))
                         .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 11))
                         deleteButton {
                             if appState.vocabularyTerms.indices.contains(index) {
                                 appState.vocabularyTerms.remove(at: index)
@@ -86,50 +524,50 @@ private struct DictionaryEditor: View {
                         }
                     }
                 }
-                addButton("Add term") {
-                    appState.vocabularyTerms.append("")
-                }
+                addButton("Add Term") { appState.vocabularyTerms.append("") }
             }
+        } footer: {
+            Text(mode.footer)
+        }
 
-            TextField("Try it: type here to preview your rules", text: $previewInput)
+        SettingsSection("Try It") {
+            TextField("Type here to preview your rules", text: $previewInput)
                 .textFieldStyle(.roundedBorder)
-                .font(.system(size: 11))
             if !previewInput.isEmpty {
                 Text(WordRules.apply(previewInput, removals: appState.wordRemovals, remappings: appState.wordRemappings))
-                    .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
 
     private func deleteButton(action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: "trash")
-                .font(.system(size: 10))
-                .foregroundStyle(.secondary)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Delete")
+        SettingsGlyphButton(symbol: "trash", action: action)
+            .help("Delete")
+            .accessibilityLabel("Delete")
     }
 
+    /// The last row of the card: a row-wide button that adds a rule.
     private func addButton(_ label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label(label, systemImage: "plus")
-                .font(.system(size: 11))
+            HStack(spacing: SettingsStyle.Space.sm) {
+                Image(systemName: "plus")
+                    .foregroundStyle(.secondary)
+                Text(label)
+                Spacer(minLength: 0)
+            }
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(.secondary)
+        .buttonStyle(SettingsRowButtonStyle())
     }
 }
 
 // MARK: - Capture History
 
-/// Disclosure list of recent captures or composed LLM outputs; clicking a
-/// row copies it back to the clipboard.
+/// Recent captures or composed LLM outputs, a card of rows; clicking a row copies it back to the
+/// clipboard.
 private struct CaptureHistoryList: View {
     @EnvironmentObject var appState: AppState
-    @State private var expanded = false
     @State private var showingOutputs = false
     @State private var copiedID: UUID?
     @State private var failedID: UUID?
@@ -139,80 +577,51 @@ private struct CaptureHistoryList: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
-            } label: {
-                HStack {
-                    Text(showingOutputs ? "Copied prompts" : "Recent captures")
-                        .font(.system(size: 12))
-                    Spacer()
-                    Text("\(entries.count)")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .rotationEffect(.degrees(expanded ? 90 : 0))
+        Section {
+            HStack(spacing: SettingsMetrics.rowInset) {
+                Picker("History", selection: $showingOutputs.disclosing) {
+                    Text("Captures").tag(false)
+                    Text("Copied Prompts").tag(true)
                 }
-                .contentShape(Rectangle())
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                Spacer(minLength: 0)
+                Button("Clear") {
+                    withAnimation(SettingsStyle.Motion.disclose) {
+                        appState.clearHistory(outputs: showingOutputs)
+                    }
+                }
+                .disabled(entries.isEmpty)
+                .help(showingOutputs ? "Erase the copied-prompt history" : "Erase the capture history")
             }
-            .buttonStyle(.plain)
-            .frame(minHeight: 24)
-
-            if expanded {
-                HStack {
-                    Picker("History", selection: $showingOutputs) {
-                        Text("Captures").tag(false)
-                        Text("LLM output").tag(true)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .controlSize(.small)
-                    .frame(maxWidth: 180)
-
-                    Spacer()
-
-                    if !entries.isEmpty {
-                        Button("Clear") {
-                            withAnimation(.easeInOut(duration: 0.2)) {
-                                appState.clearHistory(outputs: showingOutputs)
-                            }
-                        }
-                        .font(.system(size: 11))
-                        .controlSize(.small)
-                        .help(showingOutputs ? "Erase the copied-prompt history" : "Erase the capture history")
+            if entries.isEmpty {
+                Text(showingOutputs ? "No prompts copied yet" : "Nothing captured yet")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(entries) { entry in
+                    CaptureHistoryRow(entry: entry, copied: copiedID == entry.id, failed: failedID == entry.id) {
+                        copy(entry)
                     }
                 }
-                .padding(.bottom, 2)
+            }
+        } footer: {
+            Text("Click one to copy it again. Relay keeps the last 20 of each.")
+        }
+    }
 
-                if entries.isEmpty {
-                    Text(showingOutputs ? "No prompts copied yet" : "Nothing captured yet")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
-                        .padding(.bottom, 4)
-                } else {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(entries) { entry in
-                            CaptureHistoryRow(entry: entry, copied: copiedID == entry.id, failed: failedID == entry.id) {
-                                if appState.copyHistoryEntry(entry) {
-                                    copiedID = entry.id
-                                    Task {
-                                        try? await Task.sleep(for: .seconds(1.2))
-                                        if copiedID == entry.id { copiedID = nil }
-                                    }
-                                } else {
-                                    failedID = entry.id
-                                    Task {
-                                        try? await Task.sleep(for: .seconds(1.2))
-                                        if failedID == entry.id { failedID = nil }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .padding(.bottom, 4)
-                }
+    private func copy(_ entry: CaptureHistoryEntry) {
+        if appState.copyHistoryEntry(entry) {
+            copiedID = entry.id
+            Task {
+                try? await Task.sleep(for: .seconds(1.2))
+                if copiedID == entry.id { copiedID = nil }
+            }
+        } else {
+            failedID = entry.id
+            Task {
+                try? await Task.sleep(for: .seconds(1.2))
+                if failedID == entry.id { failedID = nil }
             }
         }
     }
@@ -223,52 +632,51 @@ private struct CaptureHistoryRow: View {
     let copied: Bool
     let failed: Bool
     let onCopy: () -> Void
-    @State private var hovered = false
 
     var body: some View {
         Button(action: onCopy) {
-            HStack(spacing: 6) {
+            HStack(spacing: SettingsStyle.Space.sm) {
                 Circle()
                     .fill(entry.contentType.chipColor)
-                    .frame(width: 5, height: 5)
+                    .frame(width: SettingsStyle.Space.sm, height: SettingsStyle.Space.sm)
+                    .accessibilityHidden(true)
                 Text(entry.preview)
-                    .font(.system(size: 11))
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .foregroundStyle(hovered ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
                 if let app = entry.sourceAppName {
                     Text("→ \(app)")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
-                Spacer(minLength: 4)
+                Spacer(minLength: SettingsStyle.Space.xs)
                 Image(systemName: failed ? "xmark" : "checkmark")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.callout.weight(.semibold))
                     .foregroundStyle(failed ? AnyShapeStyle(.red) : AnyShapeStyle(successGreen))
                     .opacity(copied || failed ? 1 : 0)
-                    .help(failed ? "Nothing left to copy — the image file is gone" : "")
+                    .help(failed ? "Nothing left to copy: the image file is gone" : "")
             }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 3)
-            .background(hovered ? Color.primary.opacity(0.06) : .clear, in: RoundedRectangle(cornerRadius: 5))
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .onHover { hovered = $0 }
+        .buttonStyle(SettingsRowButtonStyle())
         .help("Click to copy")
-        .animation(.easeInOut(duration: 0.15), value: copied)
+        .animation(SettingsStyle.Motion.quick, value: copied)
     }
 }
 
 // MARK: - Shortcut Recorder
 
+/// A global shortcut's keys, a click away from recording new ones: the next keystroke (a chord, a
+/// lone modifier, a double-tap) becomes the shortcut. While it's listening the hotkey monitors are
+/// suspended and `shortcutRecorderArmed` set, so the keystroke reaches the recorder rather than
+/// starting a dictation or reaching the panel's own shortcuts; both go back however the recording
+/// ends, the window closing included (`onDisappear`).
 private struct ShortcutRecorderButton: View {
     @EnvironmentObject var appState: AppState
     @State private var isRecording = false
     @State private var showConflict = false
     @State private var currentShortcut: KeyboardShortcutModel
 
+    /// The row's name, for VoiceOver.
+    private let name: String
     private let defaultShortcut: KeyboardShortcutModel
     private let onUpdate: (AppState, KeyboardShortcutModel) -> Void
     /// The app's other recorded shortcut — a captured keystroke equal to it is
@@ -278,8 +686,9 @@ private struct ShortcutRecorderButton: View {
     /// push-to-draw's release handling expects a chord or a double-tap.
     private let allowsLoneModifier: Bool
 
-    /// Defaults to the dictation shortcut for backwards compatibility.
+    /// Defaults to the dictation shortcut.
     init(
+        name: String,
         initial: KeyboardShortcutModel = KeyboardShortcutModel.load(),
         defaultShortcut: KeyboardShortcutModel = .default,
         onUpdate: @escaping (AppState, KeyboardShortcutModel) -> Void = { state, shortcut in
@@ -293,6 +702,7 @@ private struct ShortcutRecorderButton: View {
         },
         allowsLoneModifier: Bool = true
     ) {
+        self.name = name
         self._currentShortcut = State(initialValue: initial)
         self.defaultShortcut = defaultShortcut
         self.onUpdate = onUpdate
@@ -310,19 +720,13 @@ private struct ShortcutRecorderButton: View {
     }
 
     var body: some View {
-        HStack(spacing: 4) {
+        // The arrow 8 before the keys, its target reaching over the gap.
+        HStack(spacing: SettingsStyle.Space.sm - SettingsGlyphButton.overhang) {
             if !isDefault {
-                Button {
-                    apply(defaultShortcut)
-                } label: {
-                    Image(systemName: "arrow.counterclockwise")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .help("Reset to default (\(defaultShortcut.displayString))")
-                .accessibilityLabel("Reset to default")
-                .transition(.scale.combined(with: .opacity))
+                SettingsGlyphButton(symbol: "arrow.uturn.backward", weight: .semibold) { apply(defaultShortcut) }
+                    .help("Reset to \(defaultShortcut.displayString)")
+                    .accessibilityLabel("Reset \(name)")
+                    .transition(.opacity)
             }
 
             Button(buttonLabel) {
@@ -331,13 +735,12 @@ private struct ShortcutRecorderButton: View {
                 isRecording = true
                 appState.shortcutRecorderArmed = true
             }
-            .font(.caption.monospaced())
-            .controlSize(.small)
-            .help(allowsLoneModifier
-                ? "Press a key combination, press and release one modifier key such as Right \u{2325}, or double-tap a modifier such as \u{2318}"
-                : "Press a key combination, or double-tap a modifier key such as \u{2318}")
+            .font(.body.monospaced())
+            .foregroundStyle(showConflict ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
+            .accessibilityLabel(name)
+            .accessibilityValue(buttonLabel)
         }
-        .animation(.easeInOut(duration: 0.2), value: isDefault)
+        .animation(SettingsStyle.Motion.state, value: isDefault)
         .background {
             if isRecording {
                 ShortcutCaptureView(allowsLoneModifier: allowsLoneModifier) { shortcut in
@@ -362,9 +765,9 @@ private struct ShortcutRecorderButton: View {
             }
         }
         .onDisappear {
-            // The popover can close (or settings can flip away) with the
-            // recorder still armed — without this the suspended global
-            // shortcuts would stay dead until the next capture or relaunch.
+            // The window can close (or the page change) with the recorder still armed — without
+            // this the suspended global shortcuts would stay dead until the next capture or
+            // relaunch.
             if isRecording {
                 isRecording = false
                 appState.shortcutRecorderArmed = false
@@ -374,48 +777,42 @@ private struct ShortcutRecorderButton: View {
     }
 
     private var buttonLabel: String {
-        if isRecording { return "Press shortcut..." }
-        if showConflict { return "Already in use" }
+        if isRecording { return "Press Shortcut" }
+        if showConflict { return "Already in Use" }
         return currentShortcut.displayString
     }
 }
 
 // MARK: - Siri Setup Hint
 
-/// One-time setup instructions shown when Siri voice activation is enabled.
-/// Dev builds register the relay-dev:// scheme, so derive it from the bundle ID
-/// to keep the instructions accurate for whichever build is running.
+/// One-time setup instructions shown when Siri voice activation is enabled, a row of its card.
+/// Dev builds register the relay-dev:// scheme, so derive it from the bundle ID to keep the
+/// instructions accurate for whichever build is running.
 private struct SiriSetupHint: View {
     private static var urlScheme: String {
         Bundle.main.bundleIdentifier == "com.msllrs.relay.dev" ? "relay-dev" : "relay"
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("In Shortcuts, create a shortcut named \u{201C}Start Relay\u{201D} with the \u{201C}Open URLs\u{201D} action pointing at \(Self.urlScheme)://start-recording — then say \u{201C}Hey Siri, Start Relay\u{201D}. Use \(Self.urlScheme)://stop-recording to finish hands-free.")
-                .font(.system(size: 11))
+        VStack(alignment: .leading, spacing: SettingsStyle.Space.sm) {
+            Text("In Shortcuts, create a shortcut named \u{201C}Start Relay\u{201D} with the \u{201C}Open URLs\u{201D} action pointing at \(Self.urlScheme)://start-recording, then say \u{201C}Hey Siri, Start Relay\u{201D}. Use \(Self.urlScheme)://stop-recording to finish hands-free.")
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-
             Button("Open Shortcuts") {
                 if let url = URL(string: "shortcuts://") {
                     NSWorkspace.shared.open(url)
                 }
             }
-            .font(.system(size: 11))
-            .controlSize(.small)
         }
-        .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
     }
 }
 
 // MARK: - MCP Setup Hint
 
-/// The bridge only writes files; Claude Code still has to be told about the
-/// server bundled inside the app. Give the exact command for whichever build
-/// is running — dev builds live elsewhere and answer to relay-dev:// URLs.
+/// The bridge only writes files; Claude Code still has to be told about the server bundled inside
+/// the app. Give the exact command for whichever build is running — dev builds live elsewhere and
+/// answer to relay-dev:// URLs. A row of the bridge's card.
 private struct MCPSetupHint: View {
     @EnvironmentObject var appState: AppState
     @State private var copied = false
@@ -429,17 +826,14 @@ private struct MCPSetupHint: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: SettingsStyle.Space.sm) {
             Text("Run this once in Terminal so Claude Code can reach Relay from any project:")
-                .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-
             Text(Self.command)
-                .font(.system(size: 11, design: .monospaced))
+                .font(.callout.monospaced())
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
-
             Button(copied ? "Copied" : "Copy Command") {
                 let pasteboard = NSPasteboard.general
                 pasteboard.clearContents()
@@ -452,168 +846,94 @@ private struct MCPSetupHint: View {
                     copied = false
                 }
             }
-            .font(.system(size: 11))
-            .controlSize(.small)
         }
-        .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
     }
 }
 
-// MARK: - Accessibility Broken Banner
+// MARK: - Permission Banners
 
-private struct AccessibilityBrokenBanner: View {
+/// A permission Relay is missing, under the setting that needs it: what's wrong, why, and a button
+/// to the pane of System Settings where it's given. One banner for the four permissions the
+/// popover's settings had a near-duplicate of each for; the next step turns these into Lilt's
+/// permission marks beside the control.
+struct SettingsPermissionBanner: View {
+    let title: String
+    let message: String
+    let button: String
+    /// The Privacy & Security pane, as its `x-apple.systempreferences` anchor.
+    let pane: String
+
     var body: some View {
-        HStack(alignment: .top, spacing: 6) {
+        HStack(alignment: .top, spacing: SettingsStyle.Space.sm) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 11))
                 .foregroundStyle(.orange)
-                .padding(.top, 1)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Hotkey needs attention")
-                    .font(.system(size: 11, weight: .medium))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: SettingsStyle.Space.xs) {
+                Text(title)
+                    .fontWeight(.medium)
                     .foregroundStyle(.primary)
-                Text("After updating Relay, macOS requires you to re-grant accessibility. Open Settings, remove Relay, re-add it, and toggle it back on.")
-                    .font(.system(size: 11))
+                Text(message)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-
-                Button("Open Accessibility Settings") {
-                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                Button(button) {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") {
                         NSWorkspace.shared.open(url)
                     }
                 }
-                .font(.system(size: 11))
-                .controlSize(.small)
-                .padding(.top, 1)
+                .padding(.top, SettingsStyle.Space.xs)
             }
         }
-        .padding(8)
+        .padding(SettingsStyle.Space.md)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
-        .overlay(
-            RoundedRectangle(cornerRadius: 6)
-                .strokeBorder(.orange.opacity(0.25), lineWidth: 1)
-        )
+        .background(.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: SettingsMetrics.cardCorner, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: SettingsMetrics.cardCorner, style: .continuous)
+                .strokeBorder(.orange.opacity(0.25), lineWidth: SettingsMetrics.surfaceLine)
+        }
+        .padding(.horizontal, -SettingsMetrics.rowInset)
+        .accessibilityElement(children: .combine)
     }
+
+    static let accessibilityBroken = SettingsPermissionBanner(
+        title: "Hotkey needs attention",
+        message: "After updating Relay, macOS requires you to re-grant accessibility. Open Settings, remove Relay, re-add it, and toggle it back on.",
+        button: "Open Accessibility Settings",
+        pane: "Privacy_Accessibility"
+    )
+
+    static let accessibilityNotGranted = SettingsPermissionBanner(
+        title: "Accessibility not enabled",
+        message: "Enable Relay in Accessibility settings to use keyboard shortcuts like push-to-talk and escape to cancel, and to paste.",
+        button: "Open Accessibility Settings",
+        pane: "Privacy_Accessibility"
+    )
+
+    static let screenRecording = SettingsPermissionBanner(
+        title: "Screen Recording not enabled",
+        message: "Enable Relay in Screen Recording settings so annotations can capture the region you draw on. You may need to relaunch Relay after granting.",
+        button: "Open Screen Recording Settings",
+        pane: "Privacy_ScreenCapture"
+    )
+
+    static let files = SettingsPermissionBanner(
+        title: "Screenshot folder not readable",
+        message: "Relay can't read the folder screenshots are saved to, so shots taken while recording won't be added. Allow Relay under Files and Folders (Desktop), or grant Full Disk Access.",
+        button: "Open Files and Folders Settings",
+        pane: "Privacy_FilesAndFolders"
+    )
 }
 
-// MARK: - Accessibility Not Granted Banner
+/// Accessibility's banner, whichever way it's missing: broken after an update, or never given.
+private struct AccessibilityBanner: View {
+    @EnvironmentObject private var appState: AppState
 
-private struct AccessibilityNotGrantedBanner: View {
     var body: some View {
-        HStack(alignment: .top, spacing: 6) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 11))
-                .foregroundStyle(.orange)
-                .padding(.top, 1)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Accessibility not enabled")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.primary)
-                Text("Enable Relay in Accessibility settings to use keyboard shortcuts like push-to-talk and escape to cancel.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Button("Open Accessibility Settings") {
-                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                        NSWorkspace.shared.open(url)
-                    }
-                }
-                .font(.system(size: 11))
-                .controlSize(.small)
-                .padding(.top, 1)
-            }
+        if appState.accessibilityBroken {
+            SettingsPermissionBanner.accessibilityBroken
+        } else if appState.accessibilityNotGranted {
+            SettingsPermissionBanner.accessibilityNotGranted
         }
-        .padding(8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
-        .overlay(
-            RoundedRectangle(cornerRadius: 6)
-                .strokeBorder(.orange.opacity(0.25), lineWidth: 1)
-        )
-    }
-}
-
-// MARK: - Screen Recording Not Granted Banner
-
-private struct ScreenRecordingNotGrantedBanner: View {
-    var body: some View {
-        HStack(alignment: .top, spacing: 6) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 11))
-                .foregroundStyle(.orange)
-                .padding(.top, 1)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Screen Recording not enabled")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.primary)
-                Text("Enable Relay in Screen Recording settings so annotations can capture the region you draw on. You may need to relaunch Relay after granting.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Button("Open Screen Recording Settings") {
-                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-                        NSWorkspace.shared.open(url)
-                    }
-                }
-                .font(.system(size: 11))
-                .controlSize(.small)
-                .padding(.top, 1)
-            }
-        }
-        .padding(8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
-        .overlay(
-            RoundedRectangle(cornerRadius: 6)
-                .strokeBorder(.orange.opacity(0.25), lineWidth: 1)
-        )
-    }
-}
-
-// MARK: - Files Not Granted Banner
-
-private struct FilesNotGrantedBanner: View {
-    var body: some View {
-        HStack(alignment: .top, spacing: 6) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 11))
-                .foregroundStyle(.orange)
-                .padding(.top, 1)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Screenshot folder not readable")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.primary)
-                Text("Relay can't read the folder screenshots are saved to, so shots taken while recording won't be added. Allow Relay under Files and Folders (Desktop), or grant Full Disk Access.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Button("Open Files and Folders Settings") {
-                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders") {
-                        NSWorkspace.shared.open(url)
-                    }
-                }
-                .font(.system(size: 11))
-                .controlSize(.small)
-                .padding(.top, 1)
-            }
-        }
-        .padding(8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
-        .overlay(
-            RoundedRectangle(cornerRadius: 6)
-                .strokeBorder(.orange.opacity(0.25), lineWidth: 1)
-        )
     }
 }
 
@@ -635,6 +955,7 @@ private extension View {
     }
 }
 
+/// The selected engine's model: download it, downloading, downloaded, or failed (click to retry).
 private struct EngineDownloadButton: View {
     @ObservedObject var voiceManager: VoiceManager
     var demo = false
@@ -679,12 +1000,13 @@ private struct EngineDownloadButton: View {
                     .phaseVisibility(phase == .error)
             }
             .animation(.easeInOut(duration: 0.3), value: phase)
-            .frame(width: 24, height: 24)
-            .background(Color.primary.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
-            .contentShape(RoundedRectangle(cornerRadius: 6))
+            .frame(width: SettingsMetrics.glyphTarget, height: SettingsMetrics.glyphTarget)
+            .settingsInlineSurface(Capsule())
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .help(phase == .error ? "Download failed. Click to retry." : "Download model")
+        .accessibilityLabel(phase == .error ? "Retry Download" : "Download Model")
     }
 }
 
@@ -720,24 +1042,5 @@ private struct SpinnerIcon: View {
         .rotationEffect(.degrees(spinning ? 360 : 0))
         .animation(.linear(duration: 1.2).repeatForever(autoreverses: false), value: spinning)
         .onAppear { spinning = true }
-    }
-}
-
-// MARK: - Settings window pages
-
-/// The rows of one of Settings' pages, or of a page inside one, as a grouped form on the window's
-/// glass (Lilt's `SettingsPageContent`).
-struct SettingsPageContent: View {
-    let page: SettingsPage
-    var subpage: SettingsSubpage? = nil
-
-    var body: some View {
-        Form {
-            Section {
-                LabeledContent("Page", value: subpage?.title ?? page.title)
-            }
-        }
-        .formStyle(SettingsFormStyle())
-        .buttonStyle(SettingsButtonStyle())
     }
 }

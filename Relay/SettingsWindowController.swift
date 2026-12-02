@@ -9,8 +9,13 @@ final class SettingsChrome: ObservableObject {
     @Published var titleCentre = SettingsMetrics.titleCentre
     /// Whether the window is on screen: a page asked for while it isn't waits for it.
     @Published var isShown = false
+    /// How many times Escape has reached the window with nothing in it taking it, each a step
+    /// back out of a page inside a page, which Settings watches.
+    @Published private(set) var backRequests = 0
     /// The window's name for the Window menu and Mission Control, the page's title.
     var setTitle: (String) -> Void = { _ in }
+
+    func requestBack() { backRequests += 1 }
 }
 
 /// Relay's Settings window: Lilt's Settings (Lilt/Views/SettingsWindow.swift) as a window of
@@ -121,6 +126,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
         chrome.titleCentre = Self.titleCentre(in: window)
         chrome.setTitle = { [weak window] title in window?.title = title }
+        window.onCancel = { [chrome] in chrome.requestBack() }
         self.window = window
         return window
     }
@@ -172,12 +178,19 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 }
 
-/// Settings' window. ⌘W closes it and ⌘, (already open) does nothing more, whether or not the
+/// Settings' window. Escape goes back a page; ⌘W closes it and ⌘, (already open) does nothing more, whether or not the
 /// app's menu bar is showing: as a menu bar app Relay is usually an accessory with no menu bar of
 /// its own on screen.
 final class SettingsWindow: NSWindow {
+    /// Escape (or ⌘.) reaching the window: nothing in it took it.
+    var onCancel: (() -> Void)?
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    /// Escape goes back a page wherever the keyboard is, the sidebar and the page's controls too,
+    /// as `onExitCommand` alone didn't once a click had left the keyboard nowhere in particular.
+    override func cancelOperation(_ sender: Any?) { onCancel?() }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)

@@ -1929,6 +1929,7 @@ final class AppState: ObservableObject {
 ///   `remove-chip`       the last chip removed, as its remove button does
 ///   `copied` / `copied-clear`  what Copy Prompt shows once copied, staying open (and clearing)
 ///   `settings:<page>[/<Subpage>]`  the Settings window on that page, as a `SettingsLink` names it
+///   `appearance:light|dark|system`  Relay's appearance, to look at its windows in each
 extension AppState {
     static let testHookNotification = Notification.Name("com.msllrs.relay.dev.test-hook")
 
@@ -1997,6 +1998,12 @@ extension AppState {
             guard let url = URL(string: "\(SettingsLink.scheme)://" + link.dropFirst(9)),
                   let target = SettingsLink.target(url) else { return }
             openSettings(target.page, target.subpage.map { [$0] } ?? [])
+        case let appearance where appearance.hasPrefix("appearance:"):
+            switch appearance.dropFirst(11) {
+            case "light": NSApp.appearance = NSAppearance(named: .aqua)
+            case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+            default: NSApp.appearance = nil
+            }
         default:
             NSLog("Unknown test hook: %@", command)
         }
