@@ -25,6 +25,7 @@ open ".build/Relay Dev.app"
 - **ClipboardMonitor** (`Services/ClipboardMonitor.swift`) — polls `NSPasteboard` every 0.5s, deduplicates against last item
 - **PromptComposer** (`Services/PromptComposer.swift`) — generates XML-tagged prompt from task + items
 - **HotkeyManager** (`Services/HotkeyManager.swift`) — customizable global keyboard shortcut via `NSEvent` monitors
+- **LoneModifierHotkeyMonitor** (`Services/LoneModifierHotkeyMonitor.swift`) — a single side-specific modifier (Right ⌥, fn, …) as the dictation shortcut: a pass-through `EventTap` feeds `LoneModifierHotkeyMachine` (hold past 250ms to talk; other input inside the 250ms spoils it, after that keys pass through and the recording runs to the release, Esc cancels; clean tap toggles with push-to-talk off); ported from Voiced (MIT)
 
 ### Voice
 - **SpeechEngine** (`Voice/SpeechEngine.swift`) — protocol: `startStreaming`, `stopAndTranscribe`, `cancel`, `downloadModel`
@@ -59,7 +60,7 @@ open ".build/Relay Dev.app"
 - `maxMicOnRecord` — set input volume to 1.0 during recording (default: true)
 - `hotkeyStartsDictation` — hotkey starts recording instead of just toggling monitoring
 - `selectedSpeechEngine` — native/whisperKit/parakeet
-- `customKeyboardShortcut` — JSON-encoded `KeyboardShortcutModel`
+- `customKeyboardShortcut` — JSON-encoded `KeyboardShortcutModel` (chord, `isDoubleTap`, or `isLoneModifier` with the modifier's own key code)
 
 ## Tests
 - `Scripts/run-harnesses.sh` runs every standalone harness in `RelayTests/*-harness.swift` (each names the sources it needs in its header); pass harness paths to run a subset

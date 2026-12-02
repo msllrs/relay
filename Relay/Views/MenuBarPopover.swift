@@ -141,6 +141,7 @@ private struct MainPage: View {
                 isRecording: appState.isRecording,
                 audioLevel: appState.voiceManager.audioLevel,
                 shortcut: appState.dictationShortcut,
+                holdToTalk: appState.pushToTalk && appState.hotkeyStartsDictation,
                 onStart: { appState.hotkeyTriggered() },
                 onStop: { appState.finishDictationAndStop() }
             )

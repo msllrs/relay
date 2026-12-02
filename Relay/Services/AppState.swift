@@ -367,6 +367,9 @@ final class AppState: ObservableObject {
     /// promptly after the user grants permission.
     func refreshAccessibilityStatus() {
         accessibilityNotGranted = !AXIsProcessTrusted()
+        if !accessibilityNotGranted {
+            hotkeyManager?.retryLoneModifierTapIfNeeded()
+        }
     }
 
     /// Refresh the input-device list on hotplug. If the selected device
@@ -1011,6 +1014,16 @@ final class AppState: ObservableObject {
         writeToClipboard(text)
         if AXIsProcessTrusted() {
             autoPasteToFocusedInput()
+        }
+    }
+
+    /// A lone-modifier hold's key state was lost (its tap was switched off or
+    /// removed mid-hold), so its release will never be seen: drop the
+    /// recording that hold started, as Esc would (what was said is still kept
+    /// in capture history). Keys typed during a hold never land here.
+    func cancelLoneModifierHold() {
+        withAnimation(.easeInOut(duration: 0.25)) {
+            cancelDictation()
         }
     }
 

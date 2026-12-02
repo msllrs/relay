@@ -2,13 +2,16 @@ import AppKit
 import Carbon.HIToolbox
 import Foundation
 
-/// Represents a customizable keyboard shortcut: either a chord (key code plus
-/// modifier flags) or a single modifier tapped twice (`isDoubleTap`, with
-/// `modifiers` holding that one flag and `keyCode` unused).
+/// Represents a customizable keyboard shortcut: a chord (key code plus
+/// modifier flags), a single modifier tapped twice (`isDoubleTap`, with
+/// `modifiers` holding that one flag and `keyCode` unused), or one
+/// side-specific modifier key on its own (`isLoneModifier`, with `keyCode`
+/// the modifier's own key code, e.g. Right ⌥, and `modifiers` its flag).
 struct KeyboardShortcutModel: Codable, Equatable, Sendable {
     let keyCode: UInt16
     let modifiers: UInt
     var isDoubleTap: Bool = false
+    var isLoneModifier: Bool = false
 
     /// A "double-tap ⌘" style shortcut for one of `ModifierDoubleTapDetector.tappable`.
     static func doubleTap(_ modifier: NSEvent.ModifierFlags) -> KeyboardShortcutModel {
@@ -18,6 +21,22 @@ struct KeyboardShortcutModel: Codable, Equatable, Sendable {
     /// The tapped modifier when this is a double-tap shortcut.
     var doubleTapModifier: NSEvent.ModifierFlags? {
         isDoubleTap ? modifierFlags : nil
+    }
+
+    /// A "Right ⌥" style shortcut: the key held (push-to-talk) or tapped on
+    /// its own. `modifiers` carries its flag so the shortcut still reads
+    /// sensibly to code that only looks at flags.
+    static func loneModifier(_ key: ModifierKey) -> KeyboardShortcutModel {
+        KeyboardShortcutModel(
+            keyCode: key.rawValue,
+            modifiers: UInt(key.genericMask),
+            isLoneModifier: true
+        )
+    }
+
+    /// The key when this is a lone-modifier shortcut.
+    var loneModifierKey: ModifierKey? {
+        isLoneModifier ? ModifierKey(rawValue: keyCode) : nil
     }
 
     /// Default shortcut: Cmd+Shift+R
@@ -37,8 +56,12 @@ struct KeyboardShortcutModel: Codable, Equatable, Sendable {
     }
 
     /// Human-readable display string using Unicode modifier symbols. A
-    /// double-tap shows its modifier twice ("⌘⌘").
+    /// double-tap shows its modifier twice ("⌘⌘"); a lone modifier is named
+    /// with its side ("Right ⌥").
     var displayString: String {
+        if let key = loneModifierKey {
+            return key.displayName
+        }
         if isDoubleTap {
             let symbol = Self.symbol(for: modifierFlags)
             return symbol.count == 1 ? symbol + symbol : "\(symbol) \(symbol)"
@@ -48,7 +71,17 @@ struct KeyboardShortcutModel: Codable, Equatable, Sendable {
 
     /// The popover's idle prompt: "Press ⌘⇧R" for a chord, "Double-tap ⌘" for a tap.
     var startPrompt: String {
-        isDoubleTap ? "Double-tap \(Self.symbol(for: modifierFlags))" : "Press \(displayString)"
+        startPrompt(holdToTalk: false)
+    }
+
+    /// The idle prompt for the current mode. Only a lone modifier reads
+    /// differently: it starts on a tap, or with push-to-talk on a hold, and
+    /// "Press Right ⌥" would suggest either.
+    func startPrompt(holdToTalk: Bool) -> String {
+        if let key = loneModifierKey {
+            return "\(holdToTalk ? "Hold" : "Tap") \(key.displayName)"
+        }
+        return isDoubleTap ? "Double-tap \(Self.symbol(for: modifierFlags))" : "Press \(displayString)"
     }
 
     /// Unicode symbols for every modifier in `flags`, in the standard macOS order.
@@ -191,16 +224,25 @@ struct KeyboardShortcutModel: Codable, Equatable, Sendable {
 
 // MARK: - Codable
 
-/// Custom decoding keeps shortcuts saved before double-tap support loading:
-/// they have no `isDoubleTap` key and must read as chords. Lives in an
-/// extension so the memberwise initializer survives.
+/// Custom decoding keeps shortcuts saved before double-tap and lone-modifier
+/// support loading: they have neither key and must read as chords (or
+/// double-taps). Lives in an extension so the memberwise initializer survives.
 extension KeyboardShortcutModel {
-    private enum CodingKeys: String, CodingKey { case keyCode, modifiers, isDoubleTap }
+    private enum CodingKeys: String, CodingKey { case keyCode, modifiers, isDoubleTap, isLoneModifier }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         keyCode = try c.decode(UInt16.self, forKey: .keyCode)
         modifiers = try c.decode(UInt.self, forKey: .modifiers)
         isDoubleTap = try c.decodeIfPresent(Bool.self, forKey: .isDoubleTap) ?? false
+        isLoneModifier = try c.decodeIfPresent(Bool.self, forKey: .isLoneModifier) ?? false
+        // Read as a chord, a lone modifier on any other key would register
+        // a hotkey nobody recorded; failing lets load() fall back instead.
+        if isLoneModifier, ModifierKey(rawValue: keyCode) == nil {
+            throw DecodingError.dataCorruptedError(
+                forKey: .keyCode, in: c,
+                debugDescription: "Lone-modifier shortcut on non-modifier key code \(keyCode)"
+            )
+        }
     }
 }

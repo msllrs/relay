@@ -333,7 +333,8 @@ struct SettingsPage: View {
                         onUpdate: { state, shortcut in
                             state.hotkeyManager?.updateAnnotateShortcut(shortcut)
                         },
-                        conflictingShortcut: { KeyboardShortcutModel.load() }
+                        conflictingShortcut: { KeyboardShortcutModel.load() },
+                        allowsLoneModifier: false
                     )
                 }
 
@@ -782,6 +783,9 @@ private struct ShortcutRecorderButton: View {
     /// The app's other recorded shortcut — a captured keystroke equal to it is
     /// rejected so dictation and annotation can't end up on the same keys.
     private let conflictingShortcut: () -> KeyboardShortcutModel
+    /// Only the dictation shortcut can be a single modifier key on its own:
+    /// push-to-draw's release handling expects a chord or a double-tap.
+    private let allowsLoneModifier: Bool
 
     /// Defaults to the dictation shortcut for backwards compatibility.
     init(
@@ -795,12 +799,14 @@ private struct ShortcutRecorderButton: View {
                 key: KeyboardShortcutModel.annotateDefaultsKey,
                 fallback: .annotateDefault
             )
-        }
+        },
+        allowsLoneModifier: Bool = true
     ) {
         self._currentShortcut = State(initialValue: initial)
         self.defaultShortcut = defaultShortcut
         self.onUpdate = onUpdate
         self.conflictingShortcut = conflictingShortcut
+        self.allowsLoneModifier = allowsLoneModifier
     }
 
     private var isDefault: Bool { currentShortcut == defaultShortcut }
@@ -836,12 +842,14 @@ private struct ShortcutRecorderButton: View {
             }
             .font(.caption.monospaced())
             .controlSize(.small)
-            .help("Press a key combination, or double-tap a modifier key such as \u{2318}")
+            .help(allowsLoneModifier
+                ? "Press a key combination, press and release one modifier key such as Right \u{2325}, or double-tap a modifier such as \u{2318}"
+                : "Press a key combination, or double-tap a modifier key such as \u{2318}")
         }
         .animation(.easeInOut(duration: 0.2), value: isDefault)
         .background {
             if isRecording {
-                ShortcutCaptureView { shortcut in
+                ShortcutCaptureView(allowsLoneModifier: allowsLoneModifier) { shortcut in
                     isRecording = false
                     appState.shortcutRecorderArmed = false
                     appState.hotkeyManager?.resumeMonitors()

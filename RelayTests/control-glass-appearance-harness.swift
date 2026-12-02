@@ -2,7 +2,7 @@
 // Copied!) read as glass in light mode as they do in dark, not as opaque white slabs. Run with:
 //   cat Relay/Views/PanelStyle.swift Relay/Views/GlassEdge.swift Relay/Views/PanelSurfaceView.swift \
 //       Relay/MenuBarPanelPlacement.swift Relay/MenuBarPanel.swift Relay/Views/ControlGlass.swift \
-//       Relay/Models/KeyboardShortcutModel.swift Relay/Views/WaveformBarsView.swift \
+//       Relay/Models/ModifierKey.swift Relay/Models/KeyboardShortcutModel.swift Relay/Views/WaveformBarsView.swift \
 //       Relay/Views/PromptPillView.swift Relay/Views/FooterButtonsView.swift \
 //       RelayTests/control-glass-appearance-harness.swift > /tmp/cga-test.swift \
 //     && swiftc -parse-as-library -swift-version 6 /tmp/cga-test.swift -o /tmp/cga-test && /tmp/cga-test
