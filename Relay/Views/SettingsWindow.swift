@@ -335,21 +335,8 @@ struct SettingsSidebar: View {
         guard !(typed.isEmpty && press.characters.allSatisfy(\.isWhitespace)) else { return .ignored }
         typed += press.characters.lowercased()
         typedAt = now
-        if let page = Self.page(typed: typed, from: selection), page != selection { pick(page, true) }
+        if let page = SettingsPage.typed(typed, from: selection), page != selection { pick(page, true) }
         return .handled
-    }
-
-    /// The page `typed` leads to: the first whose name starts with it; or, one letter typed again
-    /// and again that no name starts with, the next page after `selection` starting with that
-    /// letter, round to the first, as Finder steps through names.
-    static func page(typed: String, from selection: SettingsPage) -> SettingsPage? {
-        let pages = SettingsPage.ordered
-        func starts(_ page: SettingsPage, with prefix: String) -> Bool { page.title.lowercased().hasPrefix(prefix) }
-        if let match = pages.first(where: { starts($0, with: typed) }) { return match }
-        guard let letter = typed.first, typed.allSatisfy({ $0 == letter }) else { return nil }
-        let matching = pages.filter { starts($0, with: String(letter)) }
-        guard let index = matching.firstIndex(of: selection) else { return matching.first }
-        return matching[(index + 1) % matching.count]
     }
 
     private func step(_ by: Int) -> KeyPress.Result {

@@ -28,6 +28,19 @@ enum SettingsPage: String, CaseIterable, Identifiable, Sendable {
     /// Every page in the sidebar's order.
     static var ordered: [SettingsPage] { groups.flatMap(\.pages) }
 
+    /// The page a name typed in the sidebar leads to: the first whose name starts with it; or,
+    /// one letter typed again and again that no name starts with, the next page after `selection`
+    /// starting with that letter, round to the first, as Finder steps through names.
+    static func typed(_ typed: String, from selection: SettingsPage) -> SettingsPage? {
+        let pages = ordered
+        func starts(_ page: SettingsPage, with prefix: String) -> Bool { page.title.lowercased().hasPrefix(prefix) }
+        if let match = pages.first(where: { starts($0, with: typed) }) { return match }
+        guard let letter = typed.first, typed.allSatisfy({ $0 == letter }) else { return nil }
+        let matching = pages.filter { starts($0, with: String(letter)) }
+        guard let index = matching.firstIndex(of: selection) else { return matching.first }
+        return matching[(index + 1) % matching.count]
+    }
+
     /// The page `stored` names: a page, or one of the popover's old section names, opening on the
     /// page its rows went to; anything else (nothing stored yet) on the first page.
     static func stored(_ stored: String?) -> SettingsPage {
