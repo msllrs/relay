@@ -6,8 +6,8 @@ import Foundation
 /// was left.
 enum SettingsPage: String, CaseIterable, Identifiable, Sendable {
     case general
-    case recording, afterDictation, prompt, capture, dictionary, history
-    case shortcuts, integrations, about
+    case recording, afterDictation, prompt, capture, dictionary, history, integrations
+    case shortcuts, about
 
     /// Where the page last looked at is kept, in the standard defaults beside every setting.
     static let key = "settingsPage"
@@ -17,12 +17,12 @@ enum SettingsPage: String, CaseIterable, Identifiable, Sendable {
     /// The sidebar's groups, in order, untitled, the gaps between them saying where one ends, as
     /// Lilt's are: Relay itself first; then a dictation's way through it, from the recording to
     /// what's done with it after, what it's turned into, what's captured with it, the words it's
-    /// corrected with and what's been captured so far; then how Relay is reached (its keys, other
-    /// apps) and Relay's own page.
+    /// corrected with, what's been captured so far and the other apps it works with; then its keys
+    /// and Relay's own page.
     static let groups: [(title: String?, pages: [SettingsPage])] = [
         (nil, [.general]),
-        (nil, [.recording, .afterDictation, .prompt, .capture, .dictionary, .history]),
-        (nil, [.shortcuts, .integrations, .about]),
+        (nil, [.recording, .afterDictation, .prompt, .capture, .dictionary, .history, .integrations]),
+        (nil, [.shortcuts, .about]),
     ]
 
     /// Every page in the sidebar's order.
