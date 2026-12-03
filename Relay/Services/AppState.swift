@@ -341,8 +341,8 @@ final class AppState: ObservableObject {
     /// user has opted in or toggles the setting.
     func applyDockVisibility() {
         NSApp.setActivationPolicy(showInDock ? .regular : .accessory)
-        // Dropping back to accessory deactivates the app, which would close the
-        // transient settings popover mid-toggle — re-activate to keep it open.
+        // Dropping back to accessory deactivates the app, which would send the
+        // Settings window the switch is in behind the app before — re-activate.
         if !showInDock {
             NSApp.activate()
         }
