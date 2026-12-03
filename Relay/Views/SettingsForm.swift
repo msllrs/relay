@@ -245,6 +245,7 @@ private struct SettingsFormBody: View {
             .animation(SettingsStyle.Motion.disclose, value: disclosure.count)
         }
         .modifier(SettingsTopEdgeEffectHidden())
+        .modifier(SettingsScrollBounce())
         // The scroll bar starts under the title bar, so the title bar's blur never lies over it;
         // the page still scrolls under the bar.
         .contentMargins(.top, top, for: .scrollIndicators)
@@ -263,6 +264,21 @@ private struct SettingsFormBody: View {
         .onAppear { if let restored { position.scrollTo(y: restored) } }
         .toggleStyle(SettingsToggleStyle())
         .labeledContentStyle(SettingsRowStyle())
+    }
+}
+
+/// A page that fits neither scrolls nor gives under a swipe; one that doesn't gives at its ends, as
+/// the system's pages do. `.basedOnSize` alone takes the give from a long page too on macOS (its
+/// scroll view's elasticity is none whatever the content), so the page says which it is.
+private struct SettingsScrollBounce: ViewModifier {
+    @State private var overflows = false
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height > $0.containerSize.height } action: { _, overflows in
+                self.overflows = overflows
+            }
+            .scrollBounceBehavior(overflows ? .always : .basedOnSize, axes: .vertical)
     }
 }
 
