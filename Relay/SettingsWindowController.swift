@@ -102,7 +102,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         // An empty unified toolbar gives the title bar System Settings' height, the window's
         // buttons centred in it, so the page's title beside them has room above and below.
         let toolbar = NSToolbar(identifier: "settings")
-        toolbar.showsBaselineSeparator = false
         window.toolbar = toolbar
         window.toolbarStyle = .unified
         // As tall as you like, never wider: the page column is laid out at its own width.
