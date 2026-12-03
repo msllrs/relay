@@ -40,9 +40,9 @@ Hold the annotation shortcut (default `⌘⇧A`) and draw on your screen; releas
 | Arrow | Points to this — a direction, move, or relationship |
 | Anything else | Highlighted region |
 
-Multi-stroke gestures work naturally — an arrow drawn as shaft-then-head, an X as two lines — and capture can crop to the mark, crop to the window you drew on, or grab the full screen (Settings → Annotation). With "Annotate while recording" on, marks land inline with your dictation as you speak. Annotations require the Screen Recording permission.
+Multi-stroke gestures work naturally — an arrow drawn as shaft-then-head, an X as two lines — and capture can crop to the mark, crop to the window you drew on, or grab the full screen (Settings → Capture → Annotation). With "Annotate while recording" on, marks land inline with your dictation as you speak. Annotations require the Screen Recording permission.
 
-Two opt-in ways to capture without drawing, both while recording (Settings → Annotation):
+Two opt-in ways to capture without drawing, both while recording (Settings → Capture → Annotation):
 
 - **Spoken cue**: say "look at this", "look at that", "look here", or "check this out", and Relay captures the window under the cursor, marked with a ring, right after those words.
 - **Click capture**: each click captures the window you clicked in, with the click marked. Clicks within a second of each other share one capture.
@@ -51,7 +51,7 @@ Windows are found the same way for all three, so drawing on or clicking in the i
 
 ## Claude Code integration
 
-Enable **Settings → Integration → MCP bridge for Claude Code**, then register the MCP server bundled inside the app — no Node.js required — in your project's `.mcp.json`:
+Enable **Settings → Integrations → MCP bridge**, then register the MCP server bundled inside the app — no Node.js required — in your project's `.mcp.json`:
 
 ```json
 {
@@ -69,7 +69,7 @@ The legacy Node server in `relay-mcp/` still works as a fallback (`"command": "n
 
 ## Siri voice activation
 
-Enable **Settings → Integration → Siri voice activation**, then create a Shortcut in the Shortcuts app named "Start Relay" with a single **Open URLs** action pointing at `relay://start-recording`. Say "Hey Siri, Start Relay" and dictation begins.
+Enable **Settings → Integrations → Siri voice activation**, then create a Shortcut in the Shortcuts app named "Start Relay" with a single **Open URLs** action pointing at `relay://start-recording`. Say "Hey Siri, Start Relay" and dictation begins.
 
 Available commands (all ignored unless the setting is on):
 
