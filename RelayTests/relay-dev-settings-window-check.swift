@@ -46,7 +46,7 @@ let appURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletin
     .appendingPathComponent(".build/Relay Dev.app")
 /// AppKit's autosave key the window used before; what Relay saves now.
 let autosaveKey = "NSWindow Frame RelaySettings"
-let savedKey = "SettingsWindowFrame"
+let savedKey = "settingsWindowFrame"
 /// The window's least height and width (SettingsMetrics).
 let minHeight: CGFloat = 600
 let width: CGFloat = 665
@@ -105,8 +105,8 @@ func relaunch(autosave: String? = nil, saved: String? = nil) -> pid_t? {
     quitRelay()
     defaults("delete", bundleID, autosaveKey)
     defaults("delete", bundleID, savedKey)
-    if let autosave { defaults("write", bundleID, autosaveKey, autosave) }
-    if let saved { defaults("write", bundleID, savedKey, saved) }
+    if let autosave { defaults("write", bundleID, autosaveKey, "-string", autosave) }
+    if let saved { defaults("write", bundleID, savedKey, "-string", saved) }
     let configuration = NSWorkspace.OpenConfiguration()
     configuration.activates = false
     nonisolated(unsafe) var launched: pid_t?

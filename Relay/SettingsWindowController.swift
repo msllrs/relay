@@ -35,6 +35,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let makeContent: (SettingsRoute, SettingsChrome) -> AnyView
     private var window: SettingsWindow?
     private var hosting: NSView?
+    /// The window's size with nothing saved: Lilt's (see `makeWindow`).
+    private var defaultSize = NSSize(width: SettingsMetrics.windowWidth, height: SettingsMetrics.height)
+    /// The size you last gave the window, or it opened at: a move at any other size is a window
+    /// manager's resize, not yours to remember.
+    private var chosenSize = NSSize.zero
 
     /// The window became key: the caller closes a transient panel and refreshes what Settings
     /// reads from the system (permissions).
@@ -54,6 +59,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     func show(_ page: SettingsPage? = nil, _ path: [SettingsSubpage] = []) {
         if let page { route.ask(page, path) }
         let window = self.window ?? makeWindow()
+        if !window.isVisible { place(window) }
         attachContent(to: window)
         // Activated before it's made key, as the panel does: a background app that makes its
         // window key without being active is flagged as a key thief by the WindowServer. Forced,
@@ -82,7 +88,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     // MARK: The window
 
-    private static let frameName = "RelaySettings"
+    /// Where the window was left, by you: `NSStringFromRect` of its frame.
+    private static let frameKey = "settingsWindowFrame"
+    /// AppKit's autosave, which the window used before, kept a frame whatever set it, a tiling
+    /// window manager's screen-tall one included, and opened at it from then on.
+    private static let autosaveKey = "NSWindow Frame RelaySettings"
 
     private func makeWindow() -> SettingsWindow {
         let size = NSSize(width: SettingsMetrics.windowWidth, height: SettingsMetrics.height)
@@ -114,9 +124,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         // Brought to the Space you're on rather than sending you to the one it was left on: it's
         // opened from the menu bar, which is on every Space.
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-        // Where it was left, or the middle of the screen the first time.
-        if !window.setFrameUsingName(Self.frameName) { window.center() }
-        window.setFrameAutosaveName(Self.frameName)
+        // Lilt's size: its Settings scene sizes the window to the page's height and then takes the
+        // toolbar's title bar on top of it, so its pages have their whole height under the bar.
+        defaultSize.height = SettingsMetrics.height + window.frame.height - window.contentLayoutRect.height
+        UserDefaults.standard.removeObject(forKey: Self.autosaveKey)
 
         let corner = Self.corner(of: window) ?? SettingsMetrics.windowCorner
         let container = SettingsContainerView(frame: NSRect(origin: .zero, size: size))
@@ -131,6 +142,29 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         window.onCancel = { [chrome] in chrome.requestBack() }
         self.window = window
         return window
+    }
+
+    /// Opens the window where you left it, kept on the screen it opens on, or at its default size
+    /// in the middle of the screen (SettingsWindowPlacement): set each time it opens, as whatever
+    /// moved it while it was open (a window manager) may have left it anywhere.
+    private func place(_ window: NSWindow) {
+        let saved = UserDefaults.standard.string(forKey: Self.frameKey).map(NSRectFromString)
+        let screen = saved.flatMap { saved in
+            NSScreen.screens.max { $0.visibleFrame.intersection(saved).area < $1.visibleFrame.intersection(saved).area }
+        } ?? NSScreen.main
+        let visible = screen?.visibleFrame ?? window.frame
+        let least = window.contentMinSize.height
+        if let frame = SettingsWindowPlacement.opening(saved: saved, size: defaultSize, least: least, visible: visible) {
+            window.setFrame(frame, display: false)
+        } else {
+            window.setContentSize(SettingsWindowPlacement.size(defaultSize, least: least, visible: visible))
+            window.center()
+        }
+        chosenSize = window.frame.size
+    }
+
+    private func remember(_ window: NSWindow) {
+        UserDefaults.standard.set(NSStringFromRect(window.frame), forKey: Self.frameKey)
     }
 
     /// The content comes in fresh each time the window opens, on the page it was left on, and
@@ -172,6 +206,20 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         onDidBecomeKey?()
     }
 
+    /// You dragged its edge: the size you chose, remembered.
+    func windowDidEndLiveResize(_ notification: Notification) {
+        guard let window else { return }
+        chosenSize = window.frame.size
+        remember(window)
+    }
+
+    /// Moved at the size you chose: kept, whoever moved it (a window manager's move is harmless to
+    /// keep). Moved at another size, something resized it from outside, which isn't kept.
+    func windowDidMove(_ notification: Notification) {
+        guard let window, window.isVisible, !window.inLiveResize, window.frame.size == chosenSize else { return }
+        remember(window)
+    }
+
     func windowWillClose(_ notification: Notification) {
         hosting?.removeFromSuperview()
         hosting = nil
@@ -211,4 +259,8 @@ final class SettingsWindow: NSWindow {
 /// The window's content view: the glass, and the page drawn over it.
 private final class SettingsContainerView: NSView {
     override var isFlipped: Bool { true }
+}
+
+private extension NSRect {
+    var area: CGFloat { isNull ? 0 : width * height }
 }
