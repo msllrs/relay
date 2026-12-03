@@ -35,11 +35,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let makeContent: (SettingsRoute, SettingsChrome) -> AnyView
     private var window: SettingsWindow?
     private var hosting: NSView?
-    /// The window's size with nothing saved: Lilt's (see `makeWindow`).
+    /// The window's size, Lilt's (see `makeWindow`).
     private var defaultSize = NSSize(width: SettingsMetrics.windowWidth, height: SettingsMetrics.height)
-    /// The size you last gave the window, or it opened at: a move at any other size is a window
-    /// manager's resize, not yours to remember.
-    private var chosenSize = NSSize.zero
+    /// The size it opened at: a move at any other size is something resizing it from outside
+    /// (a window manager, programmatically), not a place to remember.
+    private var openedSize = NSSize.zero
 
     /// The window became key: the caller closes a transient panel and refreshes what Settings
     /// reads from the system (permissions).
@@ -88,7 +88,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     // MARK: The window
 
-    /// Where the window was left, by you: `NSStringFromRect` of its frame.
+    /// Where the window was left: `NSStringFromRect` of its frame, of which only its top left is
+    /// kept (SettingsWindowPlacement).
     private static let frameKey = "settingsWindowFrame"
     /// AppKit's autosave, which the window used before, kept a frame whatever set it, a tiling
     /// window manager's screen-tall one included, and opened at it from then on.
@@ -98,7 +99,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         let size = NSSize(width: SettingsMetrics.windowWidth, height: SettingsMetrics.height)
         let window = SettingsWindow(
             contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
@@ -117,10 +118,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         let toolbar = NSToolbar(identifier: "settings")
         window.toolbar = toolbar
         window.toolbarStyle = .unified
-        // As tall as you like, never wider: the page column is laid out at its own width.
+        // One size, as Lilt's: its pages are laid out for it, and a long one scrolls. Not
+        // resizable, a window manager tiling resizable windows (Rift) leaves it alone, where it
+        // stretched it to the screen's height.
         window.contentMinSize = size
-        window.contentMaxSize = NSSize(width: size.width, height: .greatestFiniteMagnitude)
-        window.standardWindowButton(.zoomButton)?.isEnabled = false
+        window.contentMaxSize = size
         // Brought to the Space you're on rather than sending you to the one it was left on: it's
         // opened from the menu bar, which is on every Space.
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
@@ -144,8 +146,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         return window
     }
 
-    /// Opens the window where you left it, kept on the screen it opens on, or at its default size
-    /// in the middle of the screen (SettingsWindowPlacement): set each time it opens, as whatever
+    /// Opens the window where you left it, kept on the screen it opens on, or in the middle of the
+    /// screen (SettingsWindowPlacement): set each time it opens, as whatever
     /// moved it while it was open (a window manager) may have left it anywhere.
     private func place(_ window: NSWindow) {
         let saved = UserDefaults.standard.string(forKey: Self.frameKey).map(NSRectFromString)
@@ -160,7 +162,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             window.setContentSize(SettingsWindowPlacement.size(defaultSize, least: least, visible: visible))
             window.center()
         }
-        chosenSize = window.frame.size
+        openedSize = window.frame.size
     }
 
     private func remember(_ window: NSWindow) {
@@ -206,17 +208,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         onDidBecomeKey?()
     }
 
-    /// You dragged its edge: the size you chose, remembered.
-    func windowDidEndLiveResize(_ notification: Notification) {
-        guard let window else { return }
-        chosenSize = window.frame.size
-        remember(window)
-    }
-
-    /// Moved at the size you chose: kept, whoever moved it (a window manager's move is harmless to
-    /// keep). Moved at another size, something resized it from outside, which isn't kept.
+    /// Moved at the size it opened at: kept, whoever moved it (a window manager's move is harmless
+    /// to keep). Moved at another size, something resized it from outside, which isn't kept.
     func windowDidMove(_ notification: Notification) {
-        guard let window, window.isVisible, !window.inLiveResize, window.frame.size == chosenSize else { return }
+        guard let window, window.isVisible, window.frame.size == openedSize else { return }
         remember(window)
     }
 

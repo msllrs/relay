@@ -2,7 +2,7 @@
 // was saved, and its pages only scroll when they don't fit. Build Relay Dev (./build-app.sh), then:
 //   swiftc -O -swift-version 6 RelayTests/relay-dev-settings-window-check.swift -o /tmp/rdsw-check \
 //     && /tmp/rdsw-check [cases...]
-// Cases: stale, tall, external, scroll (all by default). Exits non-zero on failure. Needs
+// Cases: stale, tall, fixed, scroll (all by default). Exits non-zero on failure. Needs
 // Accessibility and Screen Recording for the terminal. Quits and relaunches Relay Dev from this
 // worktree's .build, writing its saved Settings frame for each case, and leaves it running with
 // nothing saved.
@@ -15,9 +15,9 @@
 // What has to hold:
 // (stale)    a frame saved by AppKit's autosave before this check's fix (the screen's height, which
 //            a tiling window manager had given it) is ignored: Settings opens at its default size;
-// (tall)     a saved frame taller than the screen's visible frame opens no taller than it;
-// (external) a size set from outside (a window manager, Accessibility) isn't remembered: closed and
-//            opened again, Settings is back at its default size;
+// (tall)     a saved frame taller than the default (an older build's) opens at the default size;
+// (fixed)    the window can't be resized, as Lilt's can't: Accessibility (a window manager) can't
+//            set its size, so it stays at its default size on screen, Rift running or not;
 // (scroll)   a page that fits (General) doesn't move under a swipe, either way; a page that doesn't
 //            (History) scrolls, and gives at its top as the system's pages do.
 // The default size is Lilt's: its SwiftUI Settings scene sizes the window to the 600 of its content
@@ -200,7 +200,7 @@ func describe(_ frame: CGRect?) -> String {
 }
 
 let requested = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("--") }
-let cases = requested.isEmpty ? ["stale", "tall", "external", "scroll"] : Array(requested)
+let cases = requested.isEmpty ? ["stale", "tall", "fixed", "scroll"] : Array(requested)
 
 guard AXIsProcessTrusted() else { print("FAIL  Accessibility isn't granted to this terminal"); exit(1) }
 guard CGPreflightScreenCaptureAccess() else { print("FAIL  Screen Recording isn't granted to this terminal"); exit(1) }
@@ -220,19 +220,27 @@ if cases.contains("stale"), let pid = relaunch(autosave: "457 8 665 1113 0 0 180
 
 if cases.contains("tall"), let pid = relaunch(saved: "{{400, 0}, {665, 2000}}") {
     let (opened, settled) = open(pid)
-    check(opened.map { $0.height <= visible.height && $0.height >= minHeight } ?? false,
-          "tall: a saved frame taller than the screen opens no taller than its visible frame: \(describe(opened)), at most \(Int(visible.height))")
+    check(opened.map { abs($0.height - min(expected, visible.height)) < 1 } ?? false,
+          "tall: a taller frame saved before opens at the default size: \(describe(opened)), Lilt's \(Int(width)) × \(Int(expected))")
     print("      settled at \(describe(settled)); \(riftTiles(pid))")
     closeSettings(pid)
 }
 
-if cases.contains("external"), let pid = relaunch() {
+if cases.contains("fixed"), let pid = relaunch() {
     _ = open(pid)
+    pump(1)
+    var settable = DarwinBoolean(true)
+    if let window = settingsWindow(pid) {
+        AXUIElementIsAttributeSettable(window, kAXSizeAttribute as CFString, &settable)
+    }
+    check(!settable.boolValue, "fixed: Accessibility can't set the window's size")
+    let settled = windowFrame(pid)
+    check(settled.map { abs($0.height - expected) < 1 } ?? false,
+          "fixed: on screen it stays at the default size: \(describe(settled)); \(riftTiles(pid))")
     setHeight(pid, 900)
-    closeSettings(pid)
-    let (opened, _) = open(pid)
-    check(opened.map { abs($0.height - expected) < 1 } ?? false,
-          "external: a size set from outside isn't remembered: reopens at \(describe(opened)), not 900")
+    let after = windowFrame(pid)
+    check(after.map { abs($0.height - expected) < 1 } ?? false,
+          "fixed: a size set from outside doesn't take: \(describe(after)), not 900")
     closeSettings(pid)
 }
 

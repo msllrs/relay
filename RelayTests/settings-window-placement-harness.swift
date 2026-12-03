@@ -4,11 +4,10 @@
 // Exits non-zero on failure.
 //
 // What has to hold: with nothing saved, Settings opens at its default size, centred, no taller than
-// the screen's visible frame; a frame you left it at opens as you left it, at your height, however
-// tall, while it fits; one taller than the visible frame (left on a taller display, or a window
-// manager's) opens no taller than it, its top kept on screen, and never shorter than the window's
-// least; one partly off the visible frame comes back inside it; one on a screen that's gone opens
-// centred instead. The width is always the window's own.
+// the screen's visible frame; a frame you left it at opens where you left it, its top where its top
+// was, but always at the window's own size, as Lilt's, which you can't resize: a taller one saved
+// (an older build's, or a window manager's) doesn't come back; one that would poke out of the
+// visible frame comes back inside it; one on a screen that's gone opens centred instead.
 //
 // The bug (relay-dev-settings-window-check.swift): AppKit's autosave kept whatever frame the window
 // last had, a tiling window manager's screen-tall one included, and Settings opened at it every
@@ -40,37 +39,39 @@ check("the default size is no taller than a short screen's visible frame",
 check("nor shorter than the window's least",
       SettingsWindowPlacement.size(size, least: least, visible: CGRect(x: 0, y: 0, width: 1280, height: 500)).height == least)
 
-// Where you left it, at the height you chose.
-let left = CGRect(x: 300, y: 200, width: 665, height: 800)
+// Where you left it, at the window's size: its top where your frame's top was.
+let left = CGRect(x: 300, y: 200, width: 665, height: 666)
 check("a frame you left opens as you left it", opening(left) == left, "\(String(describing: opening(left)))")
-let tallButFits = CGRect(x: 457, y: 8, width: 665, height: 1113)
-check("a tall frame that fits is yours to keep", opening(tallButFits) == tallButFits)
-
-// Taller than the visible frame.
-let tooTall = CGRect(x: 400, y: 0, width: 665, height: 2000)
-let clamped = opening(tooTall)
-check("a frame taller than the visible frame opens no taller than it",
-      clamped.map { $0.height == visible.height && visible.contains($0) } ?? false, "\(String(describing: clamped))")
-let pokingAbove = CGRect(x: 400, y: 600, width: 665, height: 900)
-check("a frame whose top is above the visible frame comes down under it, at its height",
-      opening(pokingAbove) == CGRect(x: 400, y: visible.maxY - 900, width: 665, height: 900),
-      "\(String(describing: opening(pokingAbove)))")
-
-// Shorter than the least, or the wrong width (an older build's).
-check("a frame shorter than the least opens at the least",
-      opening(CGRect(x: 300, y: 200, width: 665, height: 400))?.height == least)
+let tall = CGRect(x: 457, y: 8, width: 665, height: 1113)
+check("a taller frame saved before opens at the window's size, its top kept",
+      opening(tall) == CGRect(x: 457, y: tall.maxY - 666, width: 665, height: 666), "\(String(describing: opening(tall)))")
+check("a shorter one too",
+      opening(CGRect(x: 300, y: 400, width: 665, height: 400)) == CGRect(x: 300, y: 800 - 666, width: 665, height: 666),
+      "\(String(describing: opening(CGRect(x: 300, y: 400, width: 665, height: 400))))")
 check("the width is always the window's own",
       opening(CGRect(x: 300, y: 200, width: 900, height: 700))?.width == size.width)
 
-// Off the screen.
-let offRight = CGRect(x: 1600, y: 200, width: 665, height: 700)
+// Taller than the visible frame, or poking out of it.
+let tooTall = CGRect(x: 400, y: 0, width: 665, height: 2000)
+check("a frame taller than the visible frame opens at the window's size inside it",
+      opening(tooTall).map { $0.size == size && visible.contains($0) } ?? false, "\(String(describing: opening(tooTall)))")
+let pokingAbove = CGRect(x: 400, y: 600, width: 665, height: 666)
+check("a frame whose top is above the visible frame comes down under it",
+      opening(pokingAbove) == CGRect(x: 400, y: visible.maxY - 666, width: 665, height: 666),
+      "\(String(describing: opening(pokingAbove)))")
+let offRight = CGRect(x: 1600, y: 200, width: 665, height: 666)
 check("a frame partly off the visible frame comes back inside it",
-      opening(offRight).map { visible.contains($0) && $0.height == 700 } ?? false, "\(String(describing: opening(offRight)))")
-let below = CGRect(x: 300, y: -300, width: 665, height: 700)
+      opening(offRight).map { visible.contains($0) && $0.size == size } ?? false, "\(String(describing: opening(offRight)))")
+let below = CGRect(x: 300, y: -300, width: 665, height: 666)
 check("a frame hanging below the visible frame comes up into it",
-      opening(below).map { visible.contains($0) && $0.height == 700 } ?? false, "\(String(describing: opening(below)))")
-let gone = CGRect(x: 2400, y: 100, width: 665, height: 700)
+      opening(below).map { visible.contains($0) && $0.size == size } ?? false, "\(String(describing: opening(below)))")
+let gone = CGRect(x: 2400, y: 100, width: 665, height: 666)
 check("a frame on a screen that's gone opens centred", opening(gone) == nil)
+
+// A screen shorter than the window: as tall as it, never shorter than the least.
+let short = CGRect(x: 0, y: 0, width: 1280, height: 620)
+check("on a short screen it opens as tall as its visible frame",
+      opening(CGRect(x: 100, y: 0, width: 665, height: 666), visible: short)?.height == 620)
 
 print(failures == 0 ? "All checks passed" : "\(failures) check(s) failed")
 if failures > 0 { exit(1) }
