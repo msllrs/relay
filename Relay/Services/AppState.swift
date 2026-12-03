@@ -1930,8 +1930,16 @@ final class AppState: ObservableObject {
 ///   `copied` / `copied-clear`  what Copy Prompt shows once copied, staying open (and clearing)
 ///   `settings:<page>[/<Subpage>]`  the Settings window on that page, as a `SettingsLink` names it
 ///   `appearance:light|dark|system`  Relay's appearance, to look at its windows in each
+///   `settings-overscroll`  a trackpad's two swipes over the open Settings page, pulling it down
+///                       past its top and pushing it up, answered on `testHookReplyNotification`
+///                       as `overscroll:<pull> <push>`, the furthest the page moved each way
+///                       (relay-dev-settings-window-check.swift)
+///   `settings-frame`    answered on `testHookReplyNotification` as `frame:<rect>`, the frame the
+///                       Settings window last opened at, before anything else (a window manager)
+///                       moved it
 extension AppState {
     static let testHookNotification = Notification.Name("com.msllrs.relay.dev.test-hook")
+    static let testHookReplyNotification = Notification.Name("com.msllrs.relay.dev.test-hook-reply")
 
     private struct TestHookSnapshot {
         var items: [ClipboardItem]
@@ -1998,6 +2006,17 @@ extension AppState {
             guard let url = URL(string: "\(SettingsLink.scheme)://" + link.dropFirst(9)),
                   let target = SettingsLink.target(url) else { return }
             openSettings(target.page, target.subpage.map { [$0] } ?? [])
+        case "settings-overscroll":
+            Task { @MainActor in
+                let reply = await Self.overscrollSettingsPage()
+                DistributedNotificationCenter.default().postNotificationName(
+                    Self.testHookReplyNotification, object: reply, userInfo: nil, deliverImmediately: true)
+            }
+        case "settings-frame":
+            let window = NSApp.windows.lazy.compactMap { $0 as? SettingsWindow }.first
+            DistributedNotificationCenter.default().postNotificationName(
+                Self.testHookReplyNotification, object: "frame:" + NSStringFromRect(window?.openedFrame ?? .zero),
+                userInfo: nil, deliverImmediately: true)
         case let appearance where appearance.hasPrefix("appearance:"):
             switch appearance.dropFirst(11) {
             case "light": NSApp.appearance = NSAppearance(named: .aqua)
@@ -2007,6 +2026,42 @@ extension AppState {
         default:
             NSLog("Unknown test hook: %@", command)
         }
+    }
+
+    /// Two trackpad swipes over the open Settings page's scroll view, sent to it as the window
+    /// would, each with the phases a trackpad gives: one pulling the page down past its top, one
+    /// pushing it up. Answers the furthest its clip view's origin went each way (negative is past
+    /// the top), then puts the page back at its top.
+    private static func overscrollSettingsPage() async -> String {
+        func views(in view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+        guard let window = NSApp.windows.first(where: { $0 is SettingsWindow && $0.isVisible }),
+              let content = window.contentView,
+              let page = views(in: content).compactMap({ $0 as? NSScrollView })
+                .max(by: { $0.frame.height < $1.frame.height })
+        else { return "overscroll:none" }
+        func swipe(_ step: Int32) async -> [CGFloat] {
+            func send(_ delta: Int32, _ phase: CGScrollPhase) {
+                guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: delta, wheel2: 0, wheel3: 0) else { return }
+                event.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
+                event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+                if let event = NSEvent(cgEvent: event) { page.scrollWheel(with: event) }
+            }
+            var seen: [CGFloat] = []
+            send(0, .began)
+            for _ in 0..<10 {
+                send(step, .changed)
+                try? await Task.sleep(for: .milliseconds(16))
+                seen.append(page.contentView.bounds.minY)
+            }
+            send(0, .ended)
+            try? await Task.sleep(for: .seconds(1))
+            return seen
+        }
+        let pull = await swipe(30).min() ?? 0
+        let push = await swipe(-30).max() ?? 0
+        page.contentView.scroll(to: .zero)
+        page.reflectScrolledClipView(page.contentView)
+        return "overscroll:\(pull) \(push)"
     }
 }
 #endif

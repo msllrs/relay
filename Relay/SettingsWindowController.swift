@@ -63,6 +63,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         window.orderFrontRegardless()
+        #if DEBUG
+        window.openedFrame = window.frame
+        #endif
         chrome.isShown = true
     }
 
@@ -183,6 +186,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 final class SettingsWindow: NSWindow {
     /// Escape (or ⌘.) reaching the window: nothing in it took it.
     var onCancel: (() -> Void)?
+    #if DEBUG
+    /// The frame it last opened at, before a window manager could move it, for the live check.
+    var openedFrame = NSRect.zero
+    #endif
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
