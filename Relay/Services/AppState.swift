@@ -236,6 +236,7 @@ final class AppState: ObservableObject {
             voiceManager.inputDeviceID = deviceID
             voiceManager.inputDeviceSwitched()
             PreRollAudioService.shared.deviceChanged(to: deviceID)
+            refreshStereoHFPEligibility()
         }
     }
     /// Opt-in: keep the mic warm while idle so recordings include ~0.45s of
@@ -250,6 +251,17 @@ final class AppState: ObservableObject {
             )
         }
     }
+    /// Opt-out (default on): while recording from AirPods that can do it, hold them in Apple's
+    /// 48 kHz Stereo HFP instead of the muffled call mode, and put them back after
+    /// (`StereoHFPCoordinator`). Only offered when `stereoHFPHeadsetName` is set.
+    @Published var keepAirPodsInStereo: Bool {
+        didSet {
+            UserDefaults.standard.set(keepAirPodsInStereo, forKey: "keepAirPodsInStereo")
+            StereoHFPCoordinator.shared.setEnabled(keepAirPodsInStereo)
+        }
+    }
+    /// The selected input's headset when it can be held in Stereo HFP, else nil.
+    @Published private(set) var stereoHFPHeadsetName: String?
     /// Live list of input devices, refreshed on hotplug so the settings picker never goes stale.
     @Published var availableInputDevices: [AudioDevice] = AudioDeviceManager.inputDevices()
     private let audioDeviceMonitor = AudioDeviceMonitor()
@@ -330,6 +342,11 @@ final class AppState: ObservableObject {
             SystemAudioHelper.setOutputVolume(restore)
             preDuckOutputVolume = nil
         }
+        // AirPods held in Stereo HFP go back to A2DP, and that's ignored while a mic is open:
+        // close warm capture and any dictation first.
+        PreRollAudioService.shared.stopForTermination()
+        AudioCaptureSourceFactory.stopAllForTermination()
+        StereoHFPCoordinator.shared.shutdownSynchronously()
         voiceManager.restoreInputVolume()
         if mcpBridgeEnabled {
             mcpBridgeWriter?.stop()
@@ -374,12 +391,24 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// Whether the selected input can be held in Stereo HFP, for the Settings row. Asked off the
+    /// main thread; a newer answer always wins.
+    private func refreshStereoHFPEligibility() {
+        let deviceID = selectedInputDeviceID == 0 ? nil : selectedInputDeviceID
+        StereoHFPCoordinator.shared.eligibleHeadsetName(forInput: deviceID) { [weak self] name in
+            guard let self, self.selectedInputDeviceID == (deviceID ?? 0) else { return }
+            self.stereoHFPHeadsetName = name
+        }
+    }
+
     /// Refresh the input-device list on hotplug. If the selected device
     /// disappeared, fall back to System Default so the picker never shows
     /// an empty selection — and recover any in-flight recording.
     private func handleAudioDevicesChanged() {
         let devices = AudioDeviceManager.inputDevices()
         availableInputDevices = devices
+        StereoHFPCoordinator.shared.devicesChanged()
+        refreshStereoHFPEligibility()
         if selectedInputDeviceID != 0, !devices.contains(where: { $0.id == selectedInputDeviceID }) {
             // didSet moves any in-flight recording over to the default.
             selectedInputDeviceID = 0
@@ -470,6 +499,10 @@ final class AppState: ObservableObject {
         self.sendAfterPasteWithShift = UserDefaults.standard.bool(forKey: "sendAfterPasteWithShift")
         self.restoreClipboardAfterPaste = UserDefaults.standard.bool(forKey: "restoreClipboardAfterPaste")
         self.warmCapturePreRoll = UserDefaults.standard.bool(forKey: "warmCapturePreRoll")
+        // Before warm capture starts below: it switches AirPods only with this on.
+        let keepAirPodsInStereo = UserDefaults.standard.object(forKey: "keepAirPodsInStereo") as? Bool ?? true
+        self.keepAirPodsInStereo = keepAirPodsInStereo
+        StereoHFPCoordinator.shared.setEnabled(keepAirPodsInStereo)
         self.learnFromCorrections = UserDefaults.standard.bool(forKey: "learnFromCorrections")
         CorrectionLearner.shared.isEnabled = UserDefaults.standard.bool(forKey: "learnFromCorrections")
         self.pinPopover = UserDefaults.standard.bool(forKey: "pinPopover")
@@ -549,6 +582,7 @@ final class AppState: ObservableObject {
                self.availableInputDevices.contains(where: { $0.id == newDefault }) {
                 self.selectedInputDeviceID = newDefault
             } else {
+                self.refreshStereoHFPEligibility()
                 self.voiceManager.defaultInputDeviceChanged()
                 // Warm capture on the system default follows it too.
                 if self.selectedInputDeviceID == 0 {
@@ -557,6 +591,19 @@ final class AppState: ObservableObject {
             }
         }
         audioDeviceMonitor.start()
+        refreshStereoHFPEligibility()
+
+        // Hold AirPods in Stereo HFP around each dictation's capture: switched before the mic
+        // opens, let go (after a linger) once it's closed.
+        voiceManager.captureWillStart = { deviceID in
+            await StereoHFPCoordinator.shared.acquire(.recording, inputDeviceID: deviceID)
+        }
+        voiceManager.captureDidStop = {
+            StereoHFPCoordinator.shared.relinquish(.recording)
+        }
+        voiceManager.captureDidMove = { deviceID in
+            StereoHFPCoordinator.shared.holderMoved(.recording, toInput: deviceID)
+        }
 
         if warmCapturePreRoll {
             PreRollAudioService.shared.setEnabled(
