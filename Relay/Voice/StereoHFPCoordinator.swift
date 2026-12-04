@@ -60,6 +60,7 @@ final class StereoHFPCoordinator: @unchecked Sendable {
 
     /// Before a dictation's capture starts. Returns once the headset is in `'tsco'` (or it isn't
     /// one, or the switch gave up), never on the main thread.
+    @discardableResult
     func acquire(_ holder: StereoHFPHolder, inputDeviceID: AudioDeviceID?) async -> StereoHFPOutcome {
         await withCheckedContinuation { continuation in
             queue.async { [controller] in
@@ -69,6 +70,7 @@ final class StereoHFPCoordinator: @unchecked Sendable {
     }
 
     /// Blocking `acquire`, for warm capture's own background queue.
+    @discardableResult
     func acquireSynchronously(_ holder: StereoHFPHolder, inputDeviceID: AudioDeviceID?) -> StereoHFPOutcome {
         queue.sync { controller.acquire(holder, inputDeviceID: inputDeviceID) }
     }

@@ -15,6 +15,10 @@ import Synchronization
 ///
 /// Note: while enabled, macOS shows the mic-in-use indicator permanently —
 /// which is why this is off by default.
+///
+/// On AirPods that can do Stereo HFP, the warm capture holds them in it
+/// (`StereoHFPCoordinator`, holder `.warmCapture`) for as long as it runs:
+/// switched to before the capture opens the mic, released once it's closed.
 final class PreRollAudioService: @unchecked Sendable {
     static let shared = PreRollAudioService()
 
@@ -50,6 +54,11 @@ final class PreRollAudioService: @unchecked Sendable {
         observers.append(distributed.addObserver(forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main) { [weak self] _ in
             self?.setSuspended(false)
         })
+        // The Stereo HFP setting changed, or a playback pause lets a 24 kHz hold
+        // go up to 48 kHz: either needs the mic closed and opened again.
+        StereoHFPCoordinator.shared.onWarmCaptureShouldRestart = { [weak self] in
+            self?.restartIfRunning()
+        }
     }
 
     // MARK: - Control
@@ -70,6 +79,20 @@ final class PreRollAudioService: @unchecked Sendable {
         }
         guard wasEnabled else { return }
         reconcile(forceRestart: true)
+    }
+
+    private func restartIfRunning() {
+        guard state.withLock({ $0.enabled && !$0.suspended }) else { return }
+        reconcile(forceRestart: true)
+    }
+
+    /// Quit: close the warm capture now, so Stereo HFP can be released after it.
+    func stopForTermination() {
+        controlQueue.sync { [self] in
+            startRetry?.cancel()
+            startRetry = nil
+            stopCapture()
+        }
     }
 
     private func setSuspended(_ suspended: Bool) {
@@ -97,19 +120,26 @@ final class PreRollAudioService: @unchecked Sendable {
     }
 
     private func stopCapture() {
+        let wasRunning = capture != nil
         capture?.stop()
         capture = nil
         state.withLock { $0.ring.removeAll() }
+        if wasRunning {
+            StereoHFPCoordinator.shared.relinquishSynchronously(.warmCapture)
+        }
     }
 
     private func startCapture(deviceID: AudioDeviceID?, isRetry: Bool) {
         let source = AudioCaptureSourceFactory.make()
+        // Before the mic opens: once it has AirPods in call mode, the switch is ignored.
+        StereoHFPCoordinator.shared.acquireSynchronously(.warmCapture, inputDeviceID: deviceID)
         do {
             try source.start(deviceID: deviceID, onBuffer: { [weak self] buffer in
                 self?.append(buffer)
             }, onLevel: { _ in })
             capture = source
         } catch {
+            StereoHFPCoordinator.shared.relinquishSynchronously(.warmCapture)
             if isRetry {
                 NSLog("PreRollAudioService: warm capture retry failed, giving up: %@", error.localizedDescription)
                 return
