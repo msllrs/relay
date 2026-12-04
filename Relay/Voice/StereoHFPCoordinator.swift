@@ -94,6 +94,7 @@ final class StereoHFPCoordinator: @unchecked Sendable {
 
     func setEnabled(_ enabled: Bool) {
         queue.async { [self] in
+            guard controller.isEnabled != enabled else { return }
             controller.setEnabled(enabled)
             // Warm capture holds the mic open, so the switch needs it reopened: btfo=1 has to go
             // out before the mic opens, and btfo=0 waits for it to close.
