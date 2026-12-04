@@ -1928,7 +1928,9 @@ final class AppState: ObservableObject {
 ///   `add-chip`          a text capture added to the stack, as `addItem` adds it
 ///   `remove-chip`       the last chip removed, as its remove button does
 ///   `copied` / `copied-clear`  what Copy Prompt shows once copied, staying open (and clearing)
-///   `settings:<page>[/<Subpage>]`  the Settings window on that page, as a `SettingsLink` names it
+///   `settings:<page>[/<Subpage>]`  the Settings window on that page, as a `SettingsLink` names it,
+///                       opened behind everything with Relay left in the background (and from
+///                       then on, until Relay quits)
 ///   `appearance:light|dark|system`  Relay's appearance, to look at its windows in each
 ///   `settings-overscroll`  a trackpad's two swipes over the open Settings page, pulling it down
 ///                       past its top and pushing it up, answered on `testHookReplyNotification`
@@ -2005,6 +2007,7 @@ extension AppState {
         case let link where link.hasPrefix("settings:"):
             guard let url = URL(string: "\(SettingsLink.scheme)://" + link.dropFirst(9)),
                   let target = SettingsLink.target(url) else { return }
+            SettingsWindowController.opensQuietly = true
             openSettings(target.page, target.subpage.map { [$0] } ?? [])
         case "settings-overscroll":
             Task { @MainActor in

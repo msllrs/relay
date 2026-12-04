@@ -18,6 +18,8 @@
 // (tall)     a saved frame taller than the default (an older build's) opens at the default size;
 // (fixed)    the window can't be resized, as Lilt's can't: Accessibility (a window manager) can't
 //            set its size, so it stays at its default size on screen, Rift running or not;
+// (quiet)    every case: Settings opens behind the app you're working in, Relay Dev never brought
+//            forward, so the check can run while you work;
 // (scroll)   a page that fits (General) doesn't move under a swipe, either way; a page that doesn't
 //            (History) scrolls, and gives at its top as the system's pages do.
 // The default size is Lilt's: its SwiftUI Settings scene sizes the window to the 600 of its content
@@ -149,6 +151,10 @@ func open(_ pid: pid_t, _ page: String = "general") -> (opened: CGRect?, settled
     hook("settings:\(page)")
     pump(1.5)
     let opened = ask("settings-frame", "frame:").map { NSRectFromString($0) }.flatMap { $0.isEmpty ? nil : $0 }
+    // Opened behind what you're working in: Relay Dev never comes forward, nor takes the keyboard.
+    let front = NSWorkspace.shared.frontmostApplication
+    check(front?.processIdentifier != pid,
+          "quiet: Settings on \(page) opens without bringing Relay Dev forward (frontmost: \(front?.localizedName ?? "none"))")
     return (opened, windowFrame(pid))
 }
 

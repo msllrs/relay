@@ -52,6 +52,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         super.init()
     }
 
+    #if DEBUG
+    /// The test hooks' Settings: opened behind everything, Relay left in the background
+    /// (relay-dev-settings-window-check.swift runs while you work).
+    static var opensQuietly = false
+    #endif
+
     var isShown: Bool { window?.isVisible == true }
     var isKey: Bool { window?.isKeyWindow == true }
 
@@ -61,6 +67,16 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         let window = self.window ?? makeWindow()
         if !window.isVisible { place(window) }
         attachContent(to: window)
+        #if DEBUG
+        if Self.opensQuietly {
+            // Behind every other window, Relay not activated: what's checked is laid out and on
+            // screen without taking you away from what you're working in.
+            window.order(.below, relativeTo: 0)
+            window.openedFrame = window.frame
+            chrome.isShown = true
+            return
+        }
+        #endif
         // Activated before it's made key, as the panel does: a background app that makes its
         // window key without being active is flagged as a key thief by the WindowServer. Forced,
         // as the panel's is: the gear's click comes through a nonactivating panel, and the status
