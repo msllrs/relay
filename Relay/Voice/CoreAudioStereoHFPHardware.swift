@@ -114,10 +114,10 @@ final class CoreAudioStereoHFPHardware: StereoHFPHardware, @unchecked Sendable {
     func outputVolume(_ deviceID: AudioDeviceID) -> Float? {
         guard deviceID != 0 else { return nil }
         var address = Self.address(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, scope: kAudioDevicePropertyScopeOutput)
-        guard AudioHardwareServiceHasProperty(deviceID, &address) else { return nil }
+        guard AudioObjectHasProperty(deviceID, &address) else { return nil }
         var volume: Float32 = 0
         var size = UInt32(MemoryLayout<Float32>.size)
-        return AudioHardwareServiceGetPropertyData(deviceID, &address, 0, nil, &size, &volume) == noErr ? volume : nil
+        return AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &volume) == noErr ? volume : nil
     }
 
     @discardableResult
@@ -125,7 +125,7 @@ final class CoreAudioStereoHFPHardware: StereoHFPHardware, @unchecked Sendable {
         guard deviceID != 0 else { return kAudioHardwareBadDeviceError }
         var address = Self.address(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, scope: kAudioDevicePropertyScopeOutput)
         var value: Float32 = min(max(volume, 0), 1)
-        return AudioHardwareServiceSetPropertyData(deviceID, &address, 0, nil, UInt32(MemoryLayout<Float32>.size), &value)
+        return AudioObjectSetPropertyData(deviceID, &address, 0, nil, UInt32(MemoryLayout<Float32>.size), &value)
     }
 
     // MARK: - Helpers
