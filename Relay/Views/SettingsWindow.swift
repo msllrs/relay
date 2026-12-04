@@ -31,7 +31,7 @@ struct SettingsView: View {
     var body: some View {
         let bar = chrome.titleCentre * 2
         HStack(spacing: 0) {
-            SettingsSidebar(selection: page, top: bar, pick: { open($0, fromKeyboard: $1) })
+            SettingsSidebar(selection: page, top: bar, pick: open)
                 .frame(width: SettingsMetrics.sidebarWidth)
             // Over the page's column, whose title bar's blur reaches under it.
             SettingsHairline(axis: .vertical)
@@ -73,26 +73,28 @@ struct SettingsView: View {
         path = asked.path
     }
 
-    /// A page from the sidebar: its top level, the sidebar's selection sliding to it. Clicked, it
-    /// fades in; arrowed to, it's there at once, as the system's settings swap the page as the
-    /// keys step through the sidebar, so with an arrow held there's always a page to read.
-    private func open(_ picked: SettingsPage, fromKeyboard: Bool = false) {
+    /// A page from the sidebar: its top level, the sidebar's selection sliding to it. Clicked or
+    /// arrowed to, it's there at once, as the system's settings swap the page (Lilt's, since its
+    /// 1b934df), where a click faded it in over a few blank frames; with an arrow held there's
+    /// always a page to read.
+    private func open(_ picked: SettingsPage) {
         guard picked != page || !path.isEmpty else { return }
-        moves.replaced(instantly: fromKeyboard)
-        moves.picked = true
-        withAnimation(SettingsMetrics.pushMotion) {
-            page = picked
-            path = []
-        }
+        swap(to: picked, [])
     }
 
-    /// A link's page (or a page inside it) in place of this one, faded in as a page picked in the
-    /// sidebar is.
+    /// A link's page (or a page inside it) in place of this one, there at once as a page picked
+    /// in the sidebar is.
     private func show(_ target: SettingsPage, _ targetPath: [SettingsSubpage]) {
         guard target != page || targetPath != path else { return }
-        moves.replaced()
+        swap(to: target, targetPath)
+    }
+
+    /// The page swapped out of any animation, so the page left goes at once whatever moves on it;
+    /// the sidebar's pill slides on its own animation (`pillShape`).
+    private func swap(to target: SettingsPage, _ targetPath: [SettingsSubpage]) {
+        moves.replaced(instantly: true)
         moves.picked = true
-        withAnimation(SettingsMetrics.pushMotion) {
+        withTransaction(Transaction(animation: nil)) {
             page = target
             path = targetPath
         }
@@ -155,8 +157,8 @@ final class SettingsMoves {
 /// A Settings page arriving or leaving as the last move has it. Going in, the page inside slides
 /// in from the right edge while the page it leaves drifts a third of the way left and fades,
 /// behind it, as the system's settings go into a page; coming back is the same the other way. A
-/// page picked in the sidebar fades in in place of the last. Under Reduce Motion every move is
-/// that: the page fades in where it stands.
+/// page picked in the sidebar, or a link's, is there at once in place of the last. Under Reduce
+/// Motion going in and back fade where the page stands.
 struct SettingsPageTransition: Transition {
     let moves: SettingsMoves
 
@@ -247,8 +249,8 @@ private struct SettingsCrumbsFade: Transition {
 struct SettingsSidebar: View {
     let selection: SettingsPage
     let top: CGFloat
-    /// Picks a page, and whether it was with the keyboard.
-    let pick: (SettingsPage, _ fromKeyboard: Bool) -> Void
+    /// Picks a page, clicked or arrowed to.
+    let pick: (SettingsPage) -> Void
     @Namespace private var pill
     @FocusState private var isFocused: Bool
     @State private var typed = ""
@@ -287,7 +289,7 @@ struct SettingsSidebar: View {
         Button {
             // A click gives the sidebar the keyboard, so the arrows go on from the page.
             isFocused = true
-            pick(page, false)
+            pick(page)
         } label: {
             HStack(spacing: SettingsStyle.Space.sm) {
                 SettingsIcon(page: page)
@@ -315,14 +317,14 @@ struct SettingsSidebar: View {
         RoundedRectangle(cornerRadius: SettingsMetrics.sidebarCorner, style: .continuous)
             .matchedGeometryEffect(id: selection, in: pill, isSource: false)
             .transaction { if SettingsStyle.Motion.reducesMotion { $0.animation = nil } }
-            // On the state spring: the pill is the control answering the click, there before the
-            // page has finished fading in.
+            // On the state spring: the pill is the control answering the click, sliding while the
+            // page it names is already there.
             .animation(SettingsStyle.Motion.state, value: selection)
     }
 
     private func jump(to page: SettingsPage?) -> KeyPress.Result {
         guard let page else { return .ignored }
-        if page != selection { pick(page, true) }
+        if page != selection { pick(page) }
         return .handled
     }
 
@@ -335,14 +337,14 @@ struct SettingsSidebar: View {
         guard !(typed.isEmpty && press.characters.allSatisfy(\.isWhitespace)) else { return .ignored }
         typed += press.characters.lowercased()
         typedAt = now
-        if let page = SettingsPage.typed(typed, from: selection), page != selection { pick(page, true) }
+        if let page = SettingsPage.typed(typed, from: selection), page != selection { pick(page) }
         return .handled
     }
 
     private func step(_ by: Int) -> KeyPress.Result {
         let pages = SettingsPage.ordered
         guard let index = pages.firstIndex(of: selection), pages.indices.contains(index + by) else { return .ignored }
-        pick(pages[index + by], true)
+        pick(pages[index + by])
         return .handled
     }
 }
