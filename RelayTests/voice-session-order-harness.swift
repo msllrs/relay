@@ -16,12 +16,21 @@
 // - A start that fails after the user has already begun the next dictation:
 //   its failure marked the newer one as stopped, so that one could never be
 //   stopped and its capture kept running.
+// - The capture hooks AppState holds AirPods in Stereo HFP with: the start
+//   hook must finish before the engine opens the mic (btfo=1 is ignored once
+//   the mic has the link in call mode), and every session's end, a failed
+//   start included, must call the stop hook once its capture is off.
 
 import AVFoundation
 import CoreAudio
 import Foundation
 
 // MARK: - Stubs for VoiceManager's dependencies
+
+/// What happened, in order: the engine's starts/stops and the capture hooks.
+nonisolated(unsafe) var events: [String] = []
+let eventsLock = NSLock()
+func note(_ event: String) { eventsLock.withLock { events.append(event) } }
 
 enum SpeechEngineError: LocalizedError {
     case engineUnavailable
@@ -42,7 +51,7 @@ enum SystemAudioHelper {
 
 struct AudioDevice { let id: AudioDeviceID }
 enum AudioDeviceManager {
-    static func inputDevices() -> [AudioDevice] { [] }
+    static func inputDevices() -> [AudioDevice] { [AudioDevice(id: 201)] }
 }
 
 /// An engine that keeps one session's state on the instance and reads it back
@@ -74,6 +83,7 @@ class FakeEngine: SpeechEngine, @unchecked Sendable {
 
     func startStreaming(inputDeviceID: AudioDeviceID?, onPartialResult: @escaping @Sendable (String) -> Void, onAudioLevel: @escaping @Sendable (Float) -> Void) async throws {
         enter(); defer { leave() }
+        note("engine start")
         let label = lock.withLock { labels.isEmpty ? "?" : labels.removeFirst() }
         lock.withLock { _session = label }
         try? await Task.sleep(for: startDelay)
@@ -87,6 +97,7 @@ class FakeEngine: SpeechEngine, @unchecked Sendable {
     func stopAndTranscribe() async throws -> String {
         enter(); defer { leave() }
         lock.withLock { _capturing = false }
+        note("engine stop")
         try? await Task.sleep(for: stopDelay)
         let text = lock.withLock { () -> String? in
             defer { _session = nil }
@@ -99,6 +110,7 @@ class FakeEngine: SpeechEngine, @unchecked Sendable {
     func cancel() async {
         enter(); defer { leave() }
         lock.withLock { _capturing = false; _session = nil }
+        note("engine cancel")
     }
 }
 
@@ -213,6 +225,48 @@ func run() async {
         await settle(300)
         expect("the next dictation can still be stopped", next == "next", "got \(next ?? "nil")")
         expect("the next dictation's stop turns the mic off", !engine.capturing)
+    }
+
+    // 5. The capture hooks around each session.
+    do {
+        let vm = VoiceManager()
+        let engine = FakeEngine.current!
+        engine.labels = ["one", "esc", "fail"]
+        vm.inputDeviceID = 201
+        var hookDevices: [AudioDeviceID?] = []
+        vm.captureWillStart = { device in
+            hookDevices.append(device)
+            note("will start")
+            // A Bluetooth profile switch takes a while.
+            try? await Task.sleep(for: .milliseconds(200))
+            note("will start done")
+        }
+        vm.captureDidStop = {
+            note(engine.capturing ? "did stop while capturing" : "did stop")
+        }
+        eventsLock.withLock { events.removeAll() }
+
+        vm.startRecording()
+        await settle(400)
+        vm.stopRecording { _ in }
+        await settle(200)
+        vm.startRecording()
+        await settle(400)
+        vm.cancelRecording()
+        await settle(200)
+        vm.startRecording()
+        await settle(500)
+
+        let log = eventsLock.withLock { events }
+        expect("the start hook finishes before the engine opens the mic",
+               log.prefix(3) == ["will start", "will start done", "engine start"], "\(log)")
+        expect("the start hook gets the dictation's device", hookDevices.first == 201, "\(hookDevices)")
+        expect("every session's end calls the stop hook, a failed start included",
+               log.filter { $0 == "did stop" }.count == 3, "\(log)")
+        expect("the stop hook comes after the capture is off",
+               !log.contains("did stop while capturing"), "\(log)")
+        expect("stop hook after the engine's stop and cancel",
+               (log.firstIndex(of: "engine stop") ?? .max) < (log.firstIndex(of: "did stop") ?? -1), "\(log)")
     }
 }
 

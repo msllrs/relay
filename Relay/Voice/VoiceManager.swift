@@ -25,6 +25,15 @@ final class VoiceManager: ObservableObject {
     /// The input device to use for recording. `nil` means system default.
     var inputDeviceID: AudioDeviceID?
 
+    /// Runs before each dictation's capture starts, and is awaited: AppState puts AirPods into
+    /// Stereo HFP here, which has to land before the mic opens (once the mic has the link in call
+    /// mode, the switch is ignored).
+    var captureWillStart: (@MainActor (AudioDeviceID?) async -> Void)?
+    /// Runs once each dictation's capture is off: after its stop or cancel, or its start failing.
+    var captureDidStop: (@MainActor () -> Void)?
+    /// Runs when a recording's capture moved to another device mid-dictation.
+    var captureDidMove: (@MainActor (AudioDeviceID?) -> Void)?
+
     private nonisolated(unsafe) var activeEngine: any SpeechEngine
     private var previousInputVolume: (volume: Float, deviceID: AudioDeviceID?)?
 
@@ -164,6 +173,7 @@ final class VoiceManager: ObservableObject {
                     }
                 }
 
+                await self.captureWillStart?(deviceID)
                 try await engine.startStreaming(inputDeviceID: deviceID, onPartialResult: { [weak self] partial in
                     Task { @MainActor in
                         self?.partialTranscription = partial
@@ -182,6 +192,7 @@ final class VoiceManager: ObservableObject {
                         self.isRecording = false
                     }
                 }
+                self.captureDidStop?()
                 onStartFailure?()
                 return
             }
@@ -220,10 +231,12 @@ final class VoiceManager: ObservableObject {
             await previous?.value
             do {
                 let transcription = try await engine.stopAndTranscribe()
+                self.captureDidStop?()
                 self.restoreInputVolume()
                 self.partialTranscription = ""
                 onComplete(transcription)
             } catch {
+                self.captureDidStop?()
                 self.restoreInputVolume()
                 // Don't show this stop's error over a newer dictation.
                 if session == self.recordingSession {
@@ -242,6 +255,7 @@ final class VoiceManager: ObservableObject {
         engineOperation = Task {
             await previous?.value
             await engine.cancel()
+            self.captureDidStop?()
             self.restoreInputVolume()
             withAnimation(.easeInOut(duration: 0.25)) {
                 self.isRecording = false
@@ -279,6 +293,7 @@ final class VoiceManager: ObservableObject {
             try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled, self.isRecording else { return }
             await engine.restartAudioCapture(inputDeviceID: self.inputDeviceID)
+            self.captureDidMove?(self.inputDeviceID)
         }
     }
 
