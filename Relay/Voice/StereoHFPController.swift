@@ -115,9 +115,9 @@ final class StereoHFPVolumeIntent: @unchecked Sendable {
 /// - btfo=0 goes out only once the mic's IO has stopped (it's ignored before), and a btfo=1 never
 ///   goes out until the last btfo=0 has landed on `'tacl'`.
 ///
-/// Not thread-safe: confine it to one serial queue (`StereoHFPCoordinator`'s). Its waits block that
+/// Not thread-safe (hence `@unchecked Sendable`, to hand it to that queue): confine it to one serial queue (`StereoHFPCoordinator`'s). Its waits block that
 /// queue, as Airband's do, so a release always finishes before the next engage starts.
-final class StereoHFPController {
+final class StereoHFPController: @unchecked Sendable {
     private let hardware: StereoHFPHardware
     private let clock: StereoHFPClock
     private let timing: StereoHFPTiming
@@ -259,6 +259,17 @@ final class StereoHFPController {
             }
         } else {
             release(reason: "\(holder.rawValue) let go")
+        }
+    }
+
+    /// A holder's capture moved to another input mid-session (a device switch). Off the engaged
+    /// headset, it lets go, as if it had stopped. Moving onto one can't engage it: the mic is
+    /// already open, so btfo=1 would be ignored.
+    func holderMoved(_ holder: StereoHFPHolder, toInput inputDeviceID: AudioDeviceID?) {
+        guard holders.contains(holder), let current = engaged else { return }
+        let inputID = inputDeviceID ?? hardware.defaultInputDeviceID()
+        if hardware.headset(forInput: inputID)?.outputID != current.outputID {
+            relinquish(holder)
         }
     }
 

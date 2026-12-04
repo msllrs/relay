@@ -384,6 +384,20 @@ do {
     check(rig.hw.btfoWrites == [1], "two holders: warm capture keeps it after the recording's linger", "\(rig.hw.log)")
 }
 
+// A recording's capture moving to another mic mid-dictation
+do {
+    let rig = Rig()
+    rig.startRecording()
+    rig.controller.holderMoved(.recording, toInput: FakeHeadsets.airpodsIn)
+    rig.clock.advance(by: timing.releaseLinger + 2)
+    check(rig.hw.btfoWrites == [1], "move: staying on the AirPods keeps tsco", "\(rig.hw.log)")
+    rig.hw.stopRelayInput()
+    rig.controller.holderMoved(.recording, toInput: FakeHeadsets.builtInMic)
+    check(rig.controller.holders.isEmpty, "move: moving to the built-in mic lets the AirPods go")
+    rig.clock.advance(by: timing.releaseLinger + 2)
+    check(rig.hw.btfoWrites == [1, 0], "move: and they go back to A2DP after the linger", "\(rig.hw.log)")
+}
+
 // Sleep
 do {
     let rig = Rig()
