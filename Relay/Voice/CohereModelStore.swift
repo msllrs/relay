@@ -47,8 +47,10 @@ enum CohereModelStore {
     }
 
     /// The files `folder` lacks or holds at the wrong size.
-    static func missingFiles(in folder: URL) -> [File] {
-        manifest.filter { file in
+    static func missingFiles(in folder: URL) -> [File] { missingFiles(manifest, in: folder) }
+
+    static func missingFiles(_ files: [File], in folder: URL) -> [File] {
+        files.filter { file in
             let attributes = try? FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent(file.path).path)
             return (attributes?[.size] as? NSNumber)?.intValue != file.bytes
         }
@@ -83,14 +85,27 @@ enum CohereModelStore {
 
     /// Fetches whatever `folder` is missing, reporting the share done (0…1) as it goes.
     static func download(into folder: URL = folder, progress: @escaping @Sendable (Double) -> Void) async throws {
-        let missing = missingFiles(in: folder)
+        try await download(manifest, into: folder, from: { remoteURL(for: $0) }, progress: progress)
+    }
+
+    /// Fetches whichever of `files` `folder` lacks or holds at the wrong size, one at a time,
+    /// each checked for size before it replaces what was there. Shared with the Metal engine's
+    /// store, whose files come from elsewhere.
+    static func download(
+        _ files: [File],
+        into folder: URL,
+        from remoteURL: (File) -> URL,
+        progress: @escaping @Sendable (Double) -> Void
+    ) async throws {
+        let missing = missingFiles(files, in: folder)
+        let totalBytes = files.reduce(0) { $0 + $1.bytes }
         var tally = Progress(total: totalBytes, alreadyHave: totalBytes - missing.reduce(0) { $0 + $1.bytes })
         progress(tally.fraction)
         for file in missing {
             let destination = folder.appendingPathComponent(file.path)
             try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
             let base = tally
-            let downloaded = try await fetch(remoteURL(for: file)) { received in
+            let downloaded = try await fetch(remoteURL(file)) { received in
                 var current = base
                 current.receiving(received)
                 progress(current.fraction)
