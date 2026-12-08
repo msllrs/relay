@@ -5,6 +5,7 @@ enum SpeechEngineType: String, CaseIterable, Identifiable {
     case whisperKit
     case parakeet
     case speechAnalyzer
+    case cohere
 
     var id: String { rawValue }
 
@@ -14,6 +15,7 @@ enum SpeechEngineType: String, CaseIterable, Identifiable {
         case .whisperKit: "Whisper"
         case .parakeet: "Parakeet"
         case .speechAnalyzer: "Apple v2"
+        case .cohere: "Cohere"
         }
     }
 
@@ -23,6 +25,16 @@ enum SpeechEngineType: String, CaseIterable, Identifiable {
         case .whisperKit: "WhisperKit (~142MB download)"
         case .parakeet: "Parakeet via FluidAudio (~download)"
         case .speechAnalyzer: "Apple SpeechAnalyzer (macOS 26+)"
+        case .cohere: "Cohere Transcribe 2 Nano (~\(CohereModelStore.downloadSizeLabel) download)"
+        }
+    }
+
+    /// The model's download size, for Settings to show before and while it downloads; nil
+    /// where the engine's library doesn't say up front.
+    var downloadSizeLabel: String? {
+        switch self {
+        case .cohere: CohereModelStore.downloadSizeLabel
+        case .native, .whisperKit, .parakeet, .speechAnalyzer: nil
         }
     }
 

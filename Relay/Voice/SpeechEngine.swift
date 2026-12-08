@@ -2,7 +2,8 @@ import CoreAudio
 import Foundation
 
 /// Protocol for speech-to-text engines.
-/// Implementations: NativeSpeechEngine, WhisperKitEngine, FluidAudioEngine
+/// Implementations: NativeSpeechEngine, WhisperKitEngine, FluidAudioEngine, SpeechAnalyzerEngine,
+/// CohereTranscribeEngine
 protocol SpeechEngine: AnyObject, Sendable {
     /// Whether this engine is available on the current system.
     var isAvailable: Bool { get }

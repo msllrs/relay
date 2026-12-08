@@ -108,6 +108,10 @@ final class FluidAudioEngine: FakeEngine, @unchecked Sendable {}
 final class SpeechAnalyzerEngine: FakeEngine, @unchecked Sendable {
     static var isSupported: Bool { true }
 }
+final class CohereTranscribeEngine: FakeEngine, @unchecked Sendable {}
+enum CohereModelStore {
+    static let downloadSizeLabel = "448 MB"
+}
 
 // MARK: - Cases
 
