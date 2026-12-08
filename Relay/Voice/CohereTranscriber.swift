@@ -1,6 +1,13 @@
 import CoreML
 import Foundation
 
+// The decoding loop and the seeded dither are ported from Dotspeak's Nano.swift
+// (https://github.com/ysrdevs/dotspeak), MIT License, Copyright (c) 2026 ysrdevs.
+// The model is Cohere Transcribe 2 Nano (https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano),
+// Apache License 2.0, Copyright Cohere; the Core ML conversion
+// (https://huggingface.co/ysrdevs/cohere-transcribe-2.0-nano-coreml) is under the same licence.
+// Neither is bundled: the weights are downloaded by CohereModelStore.
+
 /// Cohere Transcribe 2 Nano (Cohere, Apache 2.0) on Core ML, from ysrdevs' conversion (Apache
 /// 2.0; its Swift reference, Dotspeak's `Nano.swift`, is MIT). Three models in a row: `Frontend`
 /// turns up to 35 s of 16 kHz audio into log-mel features, `Encoder8` reads them into the

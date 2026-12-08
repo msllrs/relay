@@ -32,6 +32,7 @@ open ".build/Relay Dev.app"
 - **NativeSpeechEngine** — `SFSpeechRecognizer` + `AVAudioEngine` (no download needed)
 - **WhisperKitEngine** — WhisperKit batch transcription (guarded with `#if canImport`)
 - **FluidAudioEngine** — FluidAudio/Parakeet streaming transcription (guarded with `#if canImport`)
+- **CohereTranscribeEngine** — Cohere Transcribe 2 Nano on Core ML (`CohereTranscriber`), batch only: partials transcribe the audio since the last 35 s cut again every 0.7 s, so the stop waits for one window at most (`CohereLiveTranscript`, `CohereChunker` in `CohereTranscript.swift`). The 448 MB model is downloaded by `CohereModelStore` at a pinned revision into `~/Library/Application Support/Relay/Models` (shared by Relay and Relay Dev). macOS 27 can't build the decoder on the CPU alone, so it falls back to the Neural Engine. `RelayTests/cohere-wav-check.swift` and `cohere-engine-check.swift` run the real model on audio files headless
 - **VoiceManager** (`Voice/VoiceManager.swift`) — manages active engine, recording state, mic volume save/restore
 
 ### Audio Gotchas
@@ -66,7 +67,7 @@ Ported from Voiced (MIT, Eric Zakariasson). `FocusedTextLookup` asks the app bei
 - `alwaysOnMonitoring` — start monitoring on launch
 - `maxMicOnRecord` — set input volume to 1.0 during recording (default: true)
 - `hotkeyStartsDictation` — hotkey starts recording instead of just toggling monitoring
-- `selectedSpeechEngine` — native/whisperKit/parakeet
+- `selectedSpeechEngine` — native/whisperKit/parakeet/speechAnalyzer/cohere
 - `customKeyboardShortcut` — JSON-encoded `KeyboardShortcutModel` (chord, `isDoubleTap`, or `isLoneModifier` with the modifier's own key code)
 - `recordingOverlayPosition` — nextToText (default) / underMenuBarIcon
 
