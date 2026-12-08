@@ -108,9 +108,18 @@ final class FluidAudioEngine: FakeEngine, @unchecked Sendable {}
 final class SpeechAnalyzerEngine: FakeEngine, @unchecked Sendable {
     static var isSupported: Bool { true }
 }
-final class CohereTranscribeEngine: FakeEngine, @unchecked Sendable {}
+final class CohereTranscribeEngine: FakeEngine, @unchecked Sendable {
+    convenience init(backend: CohereBackend) { self.init() }
+}
+enum CohereBackend { case coreML, metal }
 enum CohereModelStore {
     static let downloadSizeLabel = "448 MB"
+}
+enum CohereMetalSupport {
+    static var isSupported: Bool { true }
+}
+enum CohereMetalModelStore {
+    static let downloadSizeLabel: String? = nil
 }
 
 // MARK: - Cases

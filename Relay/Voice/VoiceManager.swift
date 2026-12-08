@@ -9,10 +9,14 @@ import SwiftUI
 final class VoiceManager: ObservableObject {
     @Published var selectedEngineType: SpeechEngineType {
         didSet {
-            selectedEngineType.save()
+            if !isFallingBack { selectedEngineType.save() }
             updateActiveEngine()
         }
     }
+
+    /// Set while switching to the engine a choice falls back to, which mustn't replace the
+    /// saved choice: a Metal choice is Metal again wherever Metal runs.
+    private var isFallingBack = false
 
     @Published var isRecording = false
     @Published var partialTranscription = ""
@@ -71,9 +75,28 @@ final class VoiceManager: ObservableObject {
               !isDownloading
         else { return }
         let engine = activeEngine
-        Task.detached(priority: .utility) {
-            try? await engine.downloadModel { _ in }
+        Task.detached(priority: .utility) { [weak self] in
+            do {
+                try await engine.downloadModel { _ in }
+            } catch {
+                await self?.fallBackIfUnsupported()
+            }
         }
+    }
+
+    /// When the selected engine can no longer run here (making Cohere's Metal engine threw),
+    /// switch to the one its choice falls back to, keeping the saved choice.
+    private func fallBackIfUnsupported() {
+        let resolved = selectedEngineType.resolved()
+        guard resolved != selectedEngineType, !isRecording else { return }
+        isFallingBack = true
+        selectedEngineType = resolved
+        isFallingBack = false
+    }
+
+    /// Why the selected engine can't run, for Settings to show in place of its download button.
+    var currentEngineUnavailableReason: String? {
+        activeEngine.unavailableReason
     }
 
     var currentEngineNeedsDownload: Bool {
@@ -96,6 +119,7 @@ final class VoiceManager: ObservableObject {
         } catch {
             self.error = error.localizedDescription
             isDownloading = false
+            fallBackIfUnsupported()
             return
         }
 
@@ -306,6 +330,7 @@ final class VoiceManager: ObservableObject {
         case .whisperKit: WhisperKitEngine()
         case .parakeet: FluidAudioEngine()
         case .speechAnalyzer: SpeechAnalyzerEngine()
+        case .cohereMetal: CohereTranscribeEngine(backend: .metal)
         case .cohere: CohereTranscribeEngine(backend: .coreML)
         }
     }
