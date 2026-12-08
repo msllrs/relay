@@ -166,3 +166,28 @@ struct CohereSegmentTracker: Sendable {
         return committed
     }
 }
+
+/// A live recording's text so far: the texts of the pieces already cut off (each transcribed
+/// once), and the buffer of audio after them, which partials and the stop transcribe again.
+/// Only the tail stays in memory, so neither the buffer nor a pass grows with the recording.
+struct CohereLiveTranscript: Sendable {
+    var language: CohereTranscript.Language = .english
+    private(set) var committed: [String] = []
+
+    /// Cuts the pieces that became final off the front of `buffer` (the audio after the last
+    /// cut), leaving the tail, at most a window long.
+    func takeCommittedPieces(from buffer: inout [Float]) -> [[Float]] {
+        var tracker = CohereSegmentTracker()
+        let ranges = tracker.commitReadyPieces(in: buffer[...])
+        guard !ranges.isEmpty else { return [] }
+        let pieces = ranges.map { Array(buffer[$0]) }
+        buffer.removeFirst(tracker.tailStart)
+        return pieces
+    }
+
+    /// A cut-off piece's text, in order.
+    mutating func commit(_ text: String) { committed.append(text) }
+
+    /// Everything heard: the committed texts, then the tail's.
+    func text(tail: String) -> String { CohereChunker.join(committed + [tail], language: language) }
+}

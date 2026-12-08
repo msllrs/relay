@@ -12,6 +12,20 @@
 
 import Foundation
 
+extension Array where Element == Int {
+    /// The bites, round and round, enough of them to feed `count` samples.
+    func cycled(until count: Int) -> [Int] {
+        var bites: [Int] = []
+        var total = 0
+        while total < count {
+            let bite = self[bites.count % self.count]
+            bites.append(bite)
+            total += bite
+        }
+        return bites
+    }
+}
+
 var failures = 0
 func expect<T: Equatable>(_ name: String, _ got: T, _ expected: T) {
     if got == expected {
@@ -96,6 +110,33 @@ expect("tracker commits the batch cuts", trackerRanges(long, bites: [16_000, 1_6
 expect("tracker holds short audio as tail", trackerRanges(audio(count: 30_000), bites: [4_000]), [0..<30_000])
 var idle = CohereSegmentTracker()
 expect("a tail that fits commits nothing", idle.commitReadyPieces(in: audio(count: window)[...]), [])
+
+// MARK: Live transcript
+
+// The engine keeps only the uncommitted tail in memory: splitting it as it grows
+// gives the batch pieces, and the buffer never holds more than a window and a bite.
+var live = CohereLiveTranscript()
+var buffer: [Float] = []
+var split: [[Float]] = []
+var fed = 0
+var largest = 0
+for bite in [48_000, 160, 16_000, 1_600].cycled(until: long.count) {
+    let next = min(long.count, fed + bite)
+    buffer += long[fed..<next]
+    fed = next
+    split += live.takeCommittedPieces(from: &buffer)
+    largest = max(largest, buffer.count)
+}
+expect("split pieces are the batch pieces", split + [buffer], longRanges.map { Array(long[$0]) })
+expect("the buffer holds at most a window", largest <= window, true)
+
+var heard = CohereLiveTranscript()
+expect("nothing committed: the tail alone", heard.text(tail: " So far "), "So far")
+heard.commit("First piece.")
+heard.commit("  ")
+heard.commit("Second piece.")
+expect("committed texts, then the tail", heard.text(tail: "and the rest"), "First piece. Second piece. and the rest")
+expect("an empty tail adds nothing", heard.text(tail: ""), "First piece. Second piece.")
 
 // MARK: Join
 
