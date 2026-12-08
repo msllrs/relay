@@ -1,13 +1,18 @@
 // End-to-end check of CohereTranscribeEngine as the app runs it (start,
 // partials while the audio comes in, stop), with an audio file played into it
-// in real time instead of the mic: no mic, no speakers, no app. Run with:
-//   cat Relay/Voice/SpeechEngine.swift Relay/Voice/AudioCaptureSource.swift \
+// in real time instead of the mic: no mic, no speakers, no app. Either model
+// behind it: Core ML, or Metal on macOS 26. Run with:
+//   swift build && cat Relay/Voice/SpeechEngine.swift Relay/Voice/AudioCaptureSource.swift \
 //       Relay/Voice/CohereTranscript.swift Relay/Voice/CohereTranscriber.swift \
-//       Relay/Voice/CohereModelStore.swift Relay/Voice/CohereTranscribeEngine.swift \
-//       RelayTests/cohere-engine-check.swift > /tmp/ce-check.swift \
+//       Relay/Voice/CohereModelStore.swift Relay/Voice/CohereMetalModelStore.swift \
+//       Relay/Voice/CohereMetalTranscriber.swift Relay/Voice/CohereTranscribeEngine.swift \
+//       Relay/Voice/CohereMetal/*.swift RelayTests/cohere-engine-check.swift > /tmp/ce-check.swift \
 //       && swiftc -O -parse-as-library /tmp/ce-check.swift -o /tmp/ce-check \
-//       && /tmp/ce-check <audio file> <expected text file> [speed-up, default 1]
-// Uses the model in CohereModelStore.folder, downloading it first if missing.
+//       && /tmp/ce-check coreml|metal <audio file> <expected text file> [speed-up, default 1]
+// Core ML uses the model in CohereModelStore.folder, downloading it first if
+// missing; Metal the export CohereMetalModelStore finds, and the kernels from
+// the built resource bundle (.build/debug/Relay_Relay.bundle, or
+// RELAY_RESOURCES). COHERE_PARTIAL_MS overrides the partial cadence, to compare.
 // Prints each partial as it arrives, the stop's latency and the final WER; exits
 // non-zero if the final WER is over 15% or no partial arrived. Not a harness (it
 // needs the ~450 MB model), so Scripts/run-harnesses.sh doesn't run it.
@@ -16,9 +21,12 @@ import AVFoundation
 import CoreAudio
 import Foundation
 
-// The app's mic sources and warm pre-roll, which this check doesn't use. Stubs
-// so AudioCaptureSourceFactory compiles without AUHAL and the pre-roll's
-// workspace observers.
+// The app's mic sources, warm pre-roll and resource bundle, which this check
+// doesn't use. Stubs so AudioCaptureSourceFactory compiles without AUHAL and
+// the pre-roll's workspace observers.
+extension Bundle {
+    static let relayResources = Bundle(path: ProcessInfo.processInfo.environment["RELAY_RESOURCES"] ?? ".build/debug/Relay_Relay.bundle")!
+}
 final class AUHALCaptureSource: AudioCaptureSource, @unchecked Sendable {
     func start(deviceID: AudioDeviceID?, onBuffer: @escaping @Sendable (AVAudioPCMBuffer) -> Void, onLevel: @escaping @Sendable (Float) -> Void) throws {
         fatalError("the check never opens the mic")
@@ -88,15 +96,24 @@ final class Partials: @unchecked Sendable {
 struct CohereEngineCheck {
     static func main() async throws {
         let arguments = Array(CommandLine.arguments.dropFirst())
-        guard arguments.count >= 2 else {
-            print("usage: ce-check <audio> <expected.txt> [speed-up]")
+        guard arguments.count >= 3, ["coreml", "metal"].contains(arguments[0]) else {
+            print("usage: ce-check coreml|metal <audio> <expected.txt> [speed-up]")
             exit(2)
         }
-        let samples = try readMono16k(URL(fileURLWithPath: arguments[0]))
-        let expected = try String(contentsOfFile: arguments[1], encoding: .utf8)
-        let speed = arguments.count > 2 ? Double(arguments[2]) ?? 1 : 1
+        let samples = try readMono16k(URL(fileURLWithPath: arguments[1]))
+        let expected = try String(contentsOfFile: arguments[2], encoding: .utf8)
+        let speed = arguments.count > 3 ? Double(arguments[3]) ?? 1 : 1
         let source = FileCaptureSource(samples: samples, speed: speed)
-        let engine = CohereTranscribeEngine(backend: .coreML, makeCapture: { source }, drainPreRoll: { [] })
+        var backend = arguments[0] == "metal" ? CohereBackend.metal : CohereBackend.coreML
+        if let ms = ProcessInfo.processInfo.environment["COHERE_PARTIAL_MS"].flatMap(Int.init) {
+            backend.partialInterval = .milliseconds(ms)
+            backend.partialMinimumNewSamples = ms * 16 * 4 / 7
+        }
+        if arguments[0] == "metal", !CohereMetalSupport.isSupported {
+            print("FAIL  Metal doesn't run here (macOS 26, a Metal 4 GPU and the kernels in the resource bundle)")
+            exit(1)
+        }
+        let engine = CohereTranscribeEngine(backend: backend, makeCapture: { source }, drainPreRoll: { [] })
 
         let loadStart = Date()
         try await engine.downloadModel { _ in }
@@ -116,7 +133,10 @@ struct CohereEngineCheck {
         let seconds = Double(samples.count) / 16_000
         let wer = wordErrorRate(reference: expected, hypothesis: text)
         print("final:", text)
-        print(String(format: "audio %.1f s at %.0fx  partials %d  stop latency %.3f s  WER %.1f%%", seconds, speed, partials.all.count, latency, wer * 100))
+        let gaps = zip(partials.all.dropFirst(), partials.all).map { $0.0 - $1.0 }
+        let firstPartial = partials.all.first?.0 ?? 0
+        print(String(format: "audio %.1f s at %.0fx  partials %d (first at %.2f s, median gap %.2f s)  stop latency %.3f s  WER %.1f%%",
+                     seconds, speed, partials.all.count, firstPartial, gaps.sorted().dropFirst(gaps.count / 2).first ?? 0, latency, wer * 100))
         guard wer <= 0.15, !partials.all.isEmpty else {
             print("FAIL")
             exit(1)

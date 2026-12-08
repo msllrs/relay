@@ -1,34 +1,77 @@
-// End-to-end check of the Cohere Transcribe 2 Nano engine on audio files,
-// through the real Core ML models: no mic, no speakers, no app. Run with:
-//   cat Relay/Voice/CohereTranscript.swift Relay/Voice/CohereTranscriber.swift \
-//       RelayTests/cohere-wav-check.swift > /tmp/cw-check.swift \
+// End-to-end check of Cohere Transcribe 2 Nano on audio files, through either
+// engine's real model (Core ML, or Metal on macOS 26): no mic, no speakers, no
+// app. Run with:
+//   swift build && cat Relay/Voice/CohereTranscript.swift Relay/Voice/CohereTranscriber.swift \
+//       Relay/Voice/CohereModelStore.swift Relay/Voice/CohereMetalModelStore.swift \
+//       Relay/Voice/CohereMetalTranscriber.swift Relay/Voice/CohereTranscribeEngine.swift \
+//       Relay/Voice/SpeechEngine.swift Relay/Voice/AudioCaptureSource.swift \
+//       Relay/Voice/CohereMetal/*.swift RelayTests/cohere-wav-check.swift > /tmp/cw-check.swift \
 //       && swiftc -O -parse-as-library /tmp/cw-check.swift -o /tmp/cw-check \
-//       && /tmp/cw-check <model folder> <audio file> <expected text file> [...more pairs]
+//       && /tmp/cw-check coreml|metal <audio file> <expected text file> [...more pairs]
+// Core ML reads CohereModelStore.folder; Metal the export CohereMetalModelStore
+// finds and verifies, and the kernels from the built resource bundle
+// (.build/debug/Relay_Relay.bundle, or RELAY_RESOURCES).
 // Make audio with `say -o speech.aiff -f text.txt` and
 // `afconvert -f WAVE -d LEI16@16000 -c 1 speech.aiff speech.wav`.
-// Prints WER, load time, latency and real-time factor per file; exits non-zero
-// if any file's WER is over 15%. Not a harness (it needs the ~450 MB model), so
-// Scripts/run-harnesses.sh doesn't run it.
+// Prints WER, load time, latency (cold, then the median of five warm runs) and
+// real-time factor per file; exits non-zero if any file's WER is over 15%. Not
+// a harness (it needs a model of 448 or 886 MB), so Scripts/run-harnesses.sh
+// doesn't run it.
 
 import AVFoundation
+import CoreAudio
 import CoreML
 import Foundation
+
+// What the engines' files reach for in the app, which this check doesn't use.
+extension Bundle {
+    static let relayResources = Bundle(path: ProcessInfo.processInfo.environment["RELAY_RESOURCES"] ?? ".build/debug/Relay_Relay.bundle")!
+}
+final class AUHALCaptureSource: AudioCaptureSource, @unchecked Sendable {
+    func start(deviceID: AudioDeviceID?, onBuffer: @escaping @Sendable (AVAudioPCMBuffer) -> Void, onLevel: @escaping @Sendable (Float) -> Void) throws {
+        fatalError("the check never opens the mic")
+    }
+    func switchDevice(to deviceID: AudioDeviceID?) {}
+    func stop() {}
+}
+typealias AVAudioEngineCaptureSource = AUHALCaptureSource
+final class PreRollAudioService: Sendable {
+    static let shared = PreRollAudioService()
+    func drainPreRoll() -> [Float] { [] }
+}
+enum SpeechEngineError: Error {
+    case engineUnavailable
+    case transcriptionFailed(String)
+}
 
 @main
 struct CohereWavCheck {
     static func main() throws {
         let arguments = Array(CommandLine.arguments.dropFirst())
-        guard arguments.count >= 3, arguments.count % 2 == 1 else {
-            print("usage: cw-check <model folder> (<audio> <expected.txt>)...")
+        guard arguments.count >= 3, arguments.count % 2 == 1, ["coreml", "metal"].contains(arguments[0]) else {
+            print("usage: cw-check coreml|metal (<audio> <expected.txt>)...")
             exit(2)
         }
-        let folder = URL(fileURLWithPath: arguments[0])
         let loadStart = Date()
-        // COHERE_DECODER_UNITS=cpu|ane|gpu pins the decoder's compute units, to compare them.
-        let pinned: [String: MLComputeUnits] = ["cpu": .cpuOnly, "ane": .cpuAndNeuralEngine, "gpu": .cpuAndGPU]
-        let units = ProcessInfo.processInfo.environment["COHERE_DECODER_UNITS"].flatMap { pinned[$0] }.map { [$0] }
-        let transcriber = try CohereTranscriber(folder: folder, decoderUnits: units ?? CohereTranscriber.decoderUnitsPreference)
-        print("decoder compute units:", pinned.first { $0.value == transcriber.decoderUnits }?.key ?? "?")
+        let transcriber: any CohereTranscribing
+        if arguments[0] == "metal" {
+            guard #available(macOS 26, *), CohereMetalSupport.isSupported, let kernels = CohereMetalSupport.kernelsURL else {
+                print("FAIL  Metal doesn't run here (macOS 26, a Metal 4 GPU and the kernels in the resource bundle)")
+                exit(1)
+            }
+            let folder = try CohereMetalModelStore.verifiedFolder()
+            print("weights:", folder.path, String(format: "(found and verified in %.2f s)", Date().timeIntervalSince(loadStart)))
+            let made = Date()
+            transcriber = try CohereMetalTranscriber(folder: folder, kernels: kernels)
+            print(String(format: "engine made in %.2f s", Date().timeIntervalSince(made)))
+        } else {
+            // COHERE_DECODER_UNITS=cpu|ane|gpu pins the decoder's compute units, to compare them.
+            let pinned: [String: MLComputeUnits] = ["cpu": .cpuOnly, "ane": .cpuAndNeuralEngine, "gpu": .cpuAndGPU]
+            let units = ProcessInfo.processInfo.environment["COHERE_DECODER_UNITS"].flatMap { pinned[$0] }.map { [$0] }
+            let coreML = try CohereTranscriber(folder: CohereModelStore.folder, decoderUnits: units ?? CohereTranscriber.decoderUnitsPreference)
+            print("decoder compute units:", pinned.first { $0.value == coreML.decoderUnits }?.key ?? "?")
+            transcriber = coreML
+        }
         // The first prediction compiles for the GPU; time it apart, as the app warms up on load.
         _ = try transcriber.transcribe([Float](repeating: 0, count: 16_000), language: .english, style: .verbatim)
         print(String(format: "load + warm-up: %.2f s", Date().timeIntervalSince(loadStart)))
@@ -38,14 +81,21 @@ struct CohereWavCheck {
             let samples = try readMono16k(URL(fileURLWithPath: arguments[pair]))
             let expected = try String(contentsOfFile: arguments[pair + 1], encoding: .utf8)
             let seconds = Double(samples.count) / 16_000
-            let start = Date()
+            var start = Date()
             let text = try transcriber.transcribe(samples, language: .english, style: .verbatim)
-            let latency = Date().timeIntervalSince(start)
+            let cold = Date().timeIntervalSince(start)
+            var warm: [Double] = []
+            for _ in 0..<5 {
+                start = Date()
+                _ = try transcriber.transcribe(samples, language: .english, style: .verbatim)
+                warm.append(Date().timeIntervalSince(start))
+            }
+            let latency = warm.sorted()[2]
             let wer = wordErrorRate(reference: expected, hypothesis: text)
             worst = max(worst, wer)
             print("---", (arguments[pair] as NSString).lastPathComponent)
             print("heard:", text)
-            print(String(format: "audio %.1f s  latency %.3f s  RTF %.4f  WER %.1f%%", seconds, latency, latency / seconds, wer * 100))
+            print(String(format: "audio %.1f s  first %.3f s  warm %.3f s  RTF %.4f  WER %.1f%%", seconds, cold, latency, latency / seconds, wer * 100))
         }
         if worst > 0.15 {
             print("FAIL  worst WER \(worst)")
