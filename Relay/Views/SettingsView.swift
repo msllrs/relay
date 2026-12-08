@@ -117,6 +117,7 @@ private struct AudioSettings: View {
             LabeledContent {
                 HStack(spacing: SettingsStyle.Space.sm) {
                     if voiceManager.currentEngineNeedsDownload || voiceManager.isDownloading || voiceManager.downloadComplete {
+                        EngineDownloadReadout(voiceManager: voiceManager)
                         EngineDownloadButton(voiceManager: voiceManager)
                     } else if appState.isDemo {
                         EngineDownloadButton(voiceManager: voiceManager, demo: true)
@@ -955,6 +956,31 @@ private extension View {
     }
 }
 
+/// Beside the download button, what the download is: its size before it starts, how far it has
+/// got while it runs. Nothing for engines whose size isn't known up front, or once it's done.
+private struct EngineDownloadReadout: View {
+    @ObservedObject var voiceManager: VoiceManager
+
+    private var text: String? {
+        if voiceManager.downloadComplete { return nil }
+        if voiceManager.isDownloading {
+            return voiceManager.downloadProgress.formatted(.percent.precision(.fractionLength(0)))
+        }
+        return voiceManager.selectedEngineType.downloadSizeLabel
+    }
+
+    var body: some View {
+        if let text {
+            Text(text)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .lineLimit(1)
+                .contentTransition(.numericText())
+                .animation(SettingsStyle.Motion.quick, value: text)
+        }
+    }
+}
+
 /// The selected engine's model: download it, downloading, downloaded, or failed (click to retry).
 private struct EngineDownloadButton: View {
     @ObservedObject var voiceManager: VoiceManager
@@ -965,6 +991,10 @@ private struct EngineDownloadButton: View {
         if voiceManager.isDownloading { return .downloading }
         if voiceManager.error != nil { return .error }
         return .idle
+    }
+
+    private var downloadHelp: String {
+        voiceManager.selectedEngineType.downloadSizeLabel.map { "Download model (\($0))" } ?? "Download model"
     }
 
     var body: some View {
@@ -1005,7 +1035,7 @@ private struct EngineDownloadButton: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .help(phase == .error ? "Download failed. Click to retry." : "Download model")
+        .help(phase == .error ? "Download failed. Click to retry." : downloadHelp)
         .accessibilityLabel(phase == .error ? "Retry Download" : "Download Model")
     }
 }
