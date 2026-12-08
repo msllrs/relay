@@ -62,7 +62,8 @@ final class CohereTranscribeEngine: SpeechEngine, @unchecked Sendable {
 
     var isAvailable: Bool { unavailableReason == nil }
 
-    var unavailableReason: String? { backend.unavailableReason() }
+    /// Once loaded the model is in memory, so nothing on disk can make it unavailable.
+    var unavailableReason: String? { needsModelDownload ? backend.unavailableReason() : nil }
 
     var needsModelDownload: Bool { transcriber.withLock { $0 == nil } }
 
