@@ -306,7 +306,7 @@ final class VoiceManager: ObservableObject {
         case .whisperKit: WhisperKitEngine()
         case .parakeet: FluidAudioEngine()
         case .speechAnalyzer: SpeechAnalyzerEngine()
-        case .cohere: CohereTranscribeEngine()
+        case .cohere: CohereTranscribeEngine(backend: .coreML)
         }
     }
 }

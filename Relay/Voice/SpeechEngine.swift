@@ -3,10 +3,14 @@ import Foundation
 
 /// Protocol for speech-to-text engines.
 /// Implementations: NativeSpeechEngine, WhisperKitEngine, FluidAudioEngine, SpeechAnalyzerEngine,
-/// CohereTranscribeEngine
+/// CohereTranscribeEngine (Core ML or Metal)
 protocol SpeechEngine: AnyObject, Sendable {
     /// Whether this engine is available on the current system.
     var isAvailable: Bool { get }
+
+    /// Why the engine can't run now, short enough for Settings to show in its place; nil when it
+    /// can, or when a download will fix it.
+    var unavailableReason: String? { get }
 
     /// Whether a model download is required before first use.
     var needsModelDownload: Bool { get }
@@ -35,6 +39,8 @@ protocol SpeechEngine: AnyObject, Sendable {
 }
 
 extension SpeechEngine {
+    var unavailableReason: String? { nil }
+
     /// Engines that don't support live device switching keep recording as-is.
     func restartAudioCapture(inputDeviceID: AudioDeviceID?) async {}
 }

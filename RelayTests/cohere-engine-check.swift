@@ -96,7 +96,7 @@ struct CohereEngineCheck {
         let expected = try String(contentsOfFile: arguments[1], encoding: .utf8)
         let speed = arguments.count > 2 ? Double(arguments[2]) ?? 1 : 1
         let source = FileCaptureSource(samples: samples, speed: speed)
-        let engine = CohereTranscribeEngine(makeCapture: { source }, drainPreRoll: { [] })
+        let engine = CohereTranscribeEngine(backend: .coreML, makeCapture: { source }, drainPreRoll: { [] })
 
         let loadStart = Date()
         try await engine.downloadModel { _ in }

@@ -3,27 +3,40 @@ import CoreAudio
 import Foundation
 import Synchronization
 
-/// Cohere Transcribe 2 Nano (Cohere, Apache 2.0) on Core ML: a 450M-parameter encoder–decoder,
-/// low on hallucination, run from ysrdevs' 448 MB conversion (`CohereModelStore`,
-/// `CohereTranscriber`). English, verbatim, as the other engines transcribe.
+/// What one of Cohere's two engines brings: how it gets its model ready, and how often its
+/// partials can run. Core ML (`CohereBackend.coreML`) and Metal (`CohereBackend.metal`) share
+/// everything else.
+struct CohereBackend: Sendable {
+    /// Between partial passes: often enough to read as live, rarely enough to leave the CPU
+    /// and GPU to everything else.
+    var partialInterval: Duration = .milliseconds(700)
+    /// New audio a partial pass needs before it runs again (0.4 s).
+    var partialMinimumNewSamples = 6_400
+    /// Why the engine can't run on this Mac now, short enough for Settings; nil when it can, or
+    /// when `load` can fetch what it lacks.
+    var unavailableReason: @Sendable () -> String? = { nil }
+    /// Fetches what this Mac lacks, if it can, reporting the share done (0…1), and loads the model.
+    var load: @Sendable (_ progress: @escaping @Sendable (Double) -> Void) async throws -> any CohereTranscribing
+}
+
+/// Cohere Transcribe 2 Nano (Cohere, Apache 2.0): a 450M-parameter encoder–decoder, low on
+/// hallucination, on Core ML (ysrdevs' 448 MB conversion, `CohereTranscriber`) or on the GPU
+/// (cohere-metal's kernels, `CohereMetalTranscriber`), as `backend` says. English, verbatim, as
+/// the other engines transcribe.
 ///
 /// The model is batch only, so partials come from transcribing again: every `partialInterval`
 /// the audio since the last cut (at most 35 s) is transcribed and shown after the texts of the
 /// pieces already cut off. A piece is cut, as the batch chunker would, once the recording runs
 /// past a window, and is transcribed once. Stopping transcribes only the tail, so the wait
-/// after the shortcut is bounded by one window (about 0.4 s for 35 s on an M5 Max) however long
-/// the dictation was.
+/// after the shortcut is bounded by one window (about 0.4 s for 35 s on Core ML on an M5 Max)
+/// however long the dictation was.
 final class CohereTranscribeEngine: SpeechEngine, @unchecked Sendable {
     static let language: CohereTranscript.Language = .english
     static let style: CohereTranscript.Style = .verbatim
-    /// Between partial passes: often enough to read as live, rarely enough to leave the CPU
-    /// to everything else.
-    static let partialInterval: Duration = .milliseconds(700)
-    /// New audio a partial pass needs before it runs again (0.4 s).
-    static let partialMinimumNewSamples = 6_400
 
-    private let transcriber = Mutex<CohereTranscriber?>(nil)
-    private let loading = Mutex<Task<CohereTranscriber, any Error>?>(nil)
+    private let backend: CohereBackend
+    private let transcriber = Mutex<(any CohereTranscribing)?>(nil)
+    private let loading = Mutex<Task<any CohereTranscribing, any Error>?>(nil)
     private var capture: (any AudioCaptureSource)?
     /// 16 kHz mono audio since the last cut. Appended on the capture queue.
     private let tail = Mutex<[Float]>([])
@@ -38,31 +51,32 @@ final class CohereTranscribeEngine: SpeechEngine, @unchecked Sendable {
     /// The app records from the mic with the warm pre-roll; `cohere-engine-check` feeds an
     /// audio file instead, to run this engine headless.
     init(
+        backend: CohereBackend,
         makeCapture: @escaping @Sendable () -> any AudioCaptureSource = { AudioCaptureSourceFactory.make() },
         drainPreRoll: @escaping @Sendable () -> [Float] = { PreRollAudioService.shared.drainPreRoll() }
     ) {
+        self.backend = backend
         self.makeCapture = makeCapture
         self.drainPreRoll = drainPreRoll
     }
 
-    var isAvailable: Bool { true }
+    var isAvailable: Bool { unavailableReason == nil }
+
+    var unavailableReason: String? { backend.unavailableReason() }
 
     var needsModelDownload: Bool { transcriber.withLock { $0 == nil } }
 
     var handlesPermissionInternally: Bool { false }
 
-    /// Fetches the model if this Mac doesn't have it (90% of the bar), then loads it and runs
-    /// one silent second through it so the first dictation doesn't pay Core ML's compile.
+    /// Gets the model ready as the backend does (fetching it if this Mac lacks it and it can),
+    /// then runs one silent second through it so the first dictation doesn't pay for a compile.
     func downloadModel(progress: @escaping @Sendable (Double) -> Void) async throws {
         if !needsModelDownload { return progress(1) }
         let task = loading.withLock { current in
             if let current { return current }
+            let load = backend.load
             let task = Task.detached(priority: .userInitiated) {
-                if !CohereModelStore.isDownloaded {
-                    try await CohereModelStore.download { progress($0 * 0.9) }
-                }
-                progress(0.92)
-                let loaded = try CohereTranscriber(folder: CohereModelStore.folder)
+                let loaded = try await load(progress)
                 _ = try loaded.transcribe([Float](repeating: 0, count: CohereTranscript.sampleRate), language: Self.language, style: Self.style)
                 return loaded
             }
@@ -103,7 +117,7 @@ final class CohereTranscribeEngine: SpeechEngine, @unchecked Sendable {
             var lastPassSamples = 0
             var lastText = ""
             while true {
-                try? await Task.sleep(for: Self.partialInterval)
+                try? await Task.sleep(for: self?.backend.partialInterval ?? .zero)
                 guard let self, self.isRecording.load(ordering: .sequentiallyConsistent), !Task.isCancelled else { break }
                 do {
                     let (committed, tailSamples) = self.cutCommittedPieces()
@@ -112,7 +126,7 @@ final class CohereTranscribeEngine: SpeechEngine, @unchecked Sendable {
                         self.live.withLock { $0.commit(text) }
                         lastPassSamples = 0
                     }
-                    guard tailSamples.count - lastPassSamples >= Self.partialMinimumNewSamples || !committed.isEmpty else { continue }
+                    guard tailSamples.count - lastPassSamples >= self.backend.partialMinimumNewSamples || !committed.isEmpty else { continue }
                     lastPassSamples = tailSamples.count
                     let tailText = try transcriber.transcribePiece(tailSamples[...], language: Self.language, style: Self.style)
                     let text = self.live.withLock { $0.text(tail: tailText) }

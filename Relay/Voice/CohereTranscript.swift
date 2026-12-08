@@ -66,6 +66,26 @@ enum CohereTranscript {
     }
 }
 
+/// A model that turns one piece of audio (at most a window) into text: Core ML
+/// (`CohereTranscriber`) or Metal (`CohereMetalTranscriber`). Both run the same prompt, chunking
+/// and live partials, so only the model differs. A conformer runs one piece at a time, so a
+/// partial pass never runs alongside the final one.
+protocol CohereTranscribing: AnyObject, Sendable {
+    /// One piece of at most a window (anything past it is dropped). Too short to hold a word
+    /// is no text.
+    func transcribePiece(_ piece: ArraySlice<Float>, language: CohereTranscript.Language, style: CohereTranscript.Style) throws -> String
+}
+
+extension CohereTranscribing {
+    /// A whole recording: cut into windows, each transcribed, the texts joined.
+    func transcribe(_ samples: [Float], language: CohereTranscript.Language, style: CohereTranscript.Style) throws -> String {
+        let texts = try CohereChunker.ranges(of: samples).map {
+            try transcribePiece(samples[$0], language: language, style: style)
+        }
+        return CohereChunker.join(texts, language: language)
+    }
+}
+
 /// Token ids back to text. Ids 0–254 are marks (no speech, end of text, the prompt's), 255–510
 /// stand for single bytes, and the rest are UTF-8 pieces with `▁` for a word's leading space.
 struct CohereDetokenizer: Sendable {

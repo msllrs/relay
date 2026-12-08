@@ -16,7 +16,7 @@ import Foundation
 ///
 /// Batch only: the encoder takes a whole window, so there is no streaming. One transcription
 /// runs at a time; the decoder's state and the arrays are per call, the models shared.
-final class CohereTranscriber: @unchecked Sendable {
+final class CohereTranscriber: CohereTranscribing, @unchecked Sendable {
     /// The files a model folder needs at run time.
     static let requiredFiles = ["Frontend.mlmodelc", "Encoder8.mlmodelc", "Decoder8.mlmodelc", "vocab.json"]
 
@@ -63,16 +63,6 @@ final class CohereTranscriber: @unchecked Sendable {
         detokenizer = CohereDetokenizer(vocabulary: vocabulary)
     }
 
-    /// A whole recording: cut into windows, each transcribed, the texts joined.
-    func transcribe(_ samples: [Float], language: CohereTranscript.Language, style: CohereTranscript.Style) throws -> String {
-        let texts = try CohereChunker.ranges(of: samples).map {
-            try transcribePiece(samples[$0], language: language, style: style)
-        }
-        return CohereChunker.join(texts, language: language)
-    }
-
-    /// One piece of at most a window (anything past it is dropped). Too short to hold a word
-    /// is no text.
     func transcribePiece(_ piece: ArraySlice<Float>, language: CohereTranscript.Language, style: CohereTranscript.Style) throws -> String {
         guard piece.count >= CohereTranscript.shortestSamples else { return "" }
         lock.lock()
@@ -145,6 +135,17 @@ final class CohereTranscriber: @unchecked Sendable {
             if i + 1 < count { buffer[i + 1] += radius * sin(angle) }
             i += 2
         }
+    }
+}
+
+extension CohereBackend {
+    /// Core ML: the model is downloaded if this Mac doesn't have it (90% of the bar), then loaded.
+    static let coreML = CohereBackend { progress in
+        if !CohereModelStore.isDownloaded {
+            try await CohereModelStore.download { progress($0 * 0.9) }
+        }
+        progress(0.92)
+        return try CohereTranscriber(folder: CohereModelStore.folder)
     }
 }
 
