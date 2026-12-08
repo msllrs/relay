@@ -32,7 +32,10 @@ open ".build/Relay Dev.app"
 - **NativeSpeechEngine** — `SFSpeechRecognizer` + `AVAudioEngine` (no download needed)
 - **WhisperKitEngine** — WhisperKit batch transcription (guarded with `#if canImport`)
 - **FluidAudioEngine** — FluidAudio/Parakeet streaming transcription (guarded with `#if canImport`)
-- **CohereTranscribeEngine** — Cohere Transcribe 2 Nano on Core ML (`CohereTranscriber`), batch only: partials transcribe the audio since the last 35 s cut again every 0.7 s, so the stop waits for one window at most (`CohereLiveTranscript`, `CohereChunker` in `CohereTranscript.swift`). The 448 MB model is downloaded by `CohereModelStore` at a pinned revision into `~/Library/Application Support/Relay/Models` (shared by Relay and Relay Dev). macOS 27 can't build the decoder on the CPU alone, so it falls back to the Neural Engine. `RelayTests/cohere-wav-check.swift` and `cohere-engine-check.swift` run the real model on audio files headless
+- **CohereTranscribeEngine** — Cohere Transcribe 2 Nano, batch only, over a `CohereBackend` (how the model gets ready, the partial cadence, why it can't run) and any `CohereTranscribing` model: partials transcribe the audio since the last 35 s cut again every 0.7 s, so the stop waits for one window at most (`CohereLiveTranscript`, `CohereChunker` in `CohereTranscript.swift`). Two backends:
+  - **"Cohere" (`.cohereMetal`, `CohereBackend.metal`)** — cohere-metal's hand-written Metal 4 kernels on the GPU (`CohereMetalTranscriber`), vendored from github.com/BradleyFarquharson/cohere-metal (MIT) at commit 4b6b50d in `Voice/CohereMetal/` (types prefixed `CohereMetal`, macOS 26 only; `Kernels.metal` is a resource compiled at run time; Probe.swift, the CLI, bench/ and tools/ left out). Offered only on macOS 26 with a Metal 4 GPU (`CohereMetalSupport`); a saved choice loads as Core ML elsewhere, or once making the engine has thrown. Its 886 MB export (weights.bin, index.json, vocab.json from cohere-metal's `tools/export.py`) is pinned by SHA-256 in `CohereMetalModelStore` and looked for in `~/Library/Application Support/Relay/Models/cohere-transcribe-2.0-nano-metal-4b6b50d`, then `~/.cache/cohere-metal/nano`. Nothing hosts it yet: setting `CohereMetalModelStore.remote` to a Hugging Face repo and revision makes it download, with the Core ML store's download
+  - **"Cohere (Core ML)" (`.cohere`, `CohereBackend.coreML`)** — ysrdevs' conversion (`CohereTranscriber`). The 448 MB model is downloaded by `CohereModelStore` at a pinned revision into `~/Library/Application Support/Relay/Models` (shared by Relay and Relay Dev). macOS 27 can't build the decoder on the CPU alone, so it falls back to the Neural Engine
+  - `RelayTests/cohere-wav-check.swift` and `cohere-engine-check.swift` run either real model (`coreml` or `metal`) on audio files headless
 - **VoiceManager** (`Voice/VoiceManager.swift`) — manages active engine, recording state, mic volume save/restore
 
 ### Audio Gotchas
@@ -67,7 +70,7 @@ Ported from Voiced (MIT, Eric Zakariasson). `FocusedTextLookup` asks the app bei
 - `alwaysOnMonitoring` — start monitoring on launch
 - `maxMicOnRecord` — set input volume to 1.0 during recording (default: true)
 - `hotkeyStartsDictation` — hotkey starts recording instead of just toggling monitoring
-- `selectedSpeechEngine` — native/whisperKit/parakeet/speechAnalyzer/cohere
+- `selectedSpeechEngine` — native/whisperKit/parakeet/speechAnalyzer/cohereMetal/cohere (`cohere` is Core ML, its id from before Metal)
 - `customKeyboardShortcut` — JSON-encoded `KeyboardShortcutModel` (chord, `isDoubleTap`, or `isLoneModifier` with the modifier's own key code)
 - `recordingOverlayPosition` — nextToText (default) / underMenuBarIcon
 
