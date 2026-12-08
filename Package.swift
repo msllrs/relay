@@ -33,11 +33,14 @@ let package = Package(
             path: "Relay",
             exclude: [
                 "Info.plist",
-                "Relay.entitlements"
+                "Relay.entitlements",
+                "Voice/CohereMetal/LICENSE"
             ],
             resources: [
                 .process("Assets.xcassets"),
-                .copy("Resources/Sounds")
+                .copy("Resources/Sounds"),
+                // Source, not a metallib: CohereMetalGPU compiles it at run time (Metal 4 tensor ops).
+                .copy("Voice/CohereMetal/Kernels.metal")
             ]
         ),
         .executableTarget(
