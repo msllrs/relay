@@ -116,7 +116,9 @@ private struct AudioSettings: View {
         Section {
             LabeledContent {
                 HStack(spacing: SettingsStyle.Space.sm) {
-                    if voiceManager.currentEngineNeedsDownload || voiceManager.isDownloading || voiceManager.downloadComplete {
+                    if let reason = voiceManager.currentEngineUnavailableReason {
+                        EngineUnavailableReadout(reason: reason, help: unavailableHelp)
+                    } else if voiceManager.currentEngineNeedsDownload || voiceManager.isDownloading || voiceManager.downloadComplete {
                         EngineDownloadReadout(voiceManager: voiceManager)
                         EngineDownloadButton(voiceManager: voiceManager)
                     } else if appState.isDemo {
@@ -156,6 +158,12 @@ private struct AudioSettings: View {
 
     private func inputName(_ id: UInt32) -> String {
         appState.availableInputDevices.first { $0.id == id }?.name ?? "System Default"
+    }
+
+    /// What to do about it, on hover: only Cohere on Metal can be unavailable, until its export
+    /// is hosted.
+    private var unavailableHelp: String? {
+        voiceManager.selectedEngineType == .cohereMetal ? CohereMetalModelStoreError.notInstalled.localizedDescription : nil
     }
 }
 
@@ -978,6 +986,20 @@ private struct EngineDownloadReadout: View {
                 .contentTransition(.numericText())
                 .animation(SettingsStyle.Motion.quick, value: text)
         }
+    }
+}
+
+/// In place of the download button, why the selected engine can't run (its model isn't on this
+/// Mac and can't be downloaded), with what to do about it on hover.
+private struct EngineUnavailableReadout: View {
+    let reason: String
+    let help: String?
+
+    var body: some View {
+        Text(reason)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .help(help ?? reason)
     }
 }
 
