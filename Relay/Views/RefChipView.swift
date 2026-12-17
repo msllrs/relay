@@ -26,10 +26,10 @@ struct RefChipView: View {
             .foregroundStyle(contentType.chipColor)
             .padding(.vertical, 2)
             .padding(.horizontal, 8)
-            .background(
-                Capsule()
-                    .fill(contentType.chipColor.opacity(optionHeld && isHovered ? 0.25 : 0.12))
-            )
+            // The panel's control glass, tinted with the chip's colour, as the record pill and the
+            // footer's buttons are glass; ⌥-hovered (a click removes it), a step brighter. Before
+            // macOS 26 or with Reduce Transparency, ControlGlass's flat tinted fill, as before.
+            .controlGlass(isHighlighted: optionHeld && isHovered, tint: contentType.chipColor)
             .overlay(
                 OptionClickOverlay {
                     onRemove?()
