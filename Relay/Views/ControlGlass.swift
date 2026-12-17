@@ -5,6 +5,9 @@ import SwiftUI
 /// default `.clear` mode), values from `PanelStyle.ControlGlass`. In light mode the glass takes a
 /// faint shade, so over the panel's light glass it doesn't blow out to white (see `lightShade`).
 ///
+/// The glass is drawn behind the control's label, not around it: SwiftUI draws the content of a
+/// glass effect vibrant, blended with the glass, which turned the record pill's stop button grey.
+///
 /// Without SwiftUI's glass (before macOS 26), or with Reduce Transparency on, the control keeps
 /// the flat fill it had, as Lilt falls back to its flat mode.
 struct ControlGlass<S: InsettableShape>: ViewModifier {
@@ -47,9 +50,12 @@ struct ControlGlass<S: InsettableShape>: ViewModifier {
         let tint = tint.map { $0.opacity(Token.tintOpacity) } ?? resting
         let base: Glass = Token.clearBase ? .clear : .regular
         return content
-            // On the glass, under the label.
-            .background { shape.fill(Color.primary.opacity(highlighted ? Token.highlightOpacity : 0)) }
-            .glassEffect(base.tint(tint).interactive(Token.interactive && isEnabled), in: shape)
+            // The glass is a layer of its own behind the label, not wrapped around it (see the
+            // type's comment): over it the label keeps its own colour, as on the flat fill.
+            .background {
+                shape.fill(Color.primary.opacity(highlighted ? Token.highlightOpacity : 0))
+                    .glassEffect(base.tint(tint).interactive(Token.interactive && isEnabled), in: shape)
+            }
             .glassEdge(shape, opacity: Token.rim ? Token.rimOpacity : 0)
             // Backing: a faint fill behind the glass, so busy content beneath reads quieter.
             .background { if Token.backing > 0 { shape.fill(neutral.opacity(Token.backing)) } }
