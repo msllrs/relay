@@ -58,6 +58,14 @@ Ported from Voiced (MIT, Eric Zakariasson). `FocusedTextLookup` asks the app bei
 - **Write nothing to another app.** Never set `AXManualAccessibility` or `AXEnhancedUserInterface`: they tell the app a screen reader is present, and VS Code-based editors (Cursor) change behaviour. Chromium/Electron apps get one role read (`readApplicationRole`) that switches their tree on, only when they gave no focused element (`AccessibilityWake`); again whenever they go quiet, since Chromium switches the tree off again during a run.
 - **Ask only with Next to Text on**, and use the answer to place the overlay only: never stored, sent or logged.
 
+### Stereo HFP (AirPods)
+Ported from Airband (MIT, Kaeden Murphy). Opening AirPods' mic drops the Mac's audio into 16 kHz mono call mode; AirPods Pro 2+ and AirPods 4 can instead do 48 kHz Stereo HFP, switched with undocumented BTAudioHALPlugin selectors on the headset's output device (`'shsp'`, `'shen'`, `'btfo'`, `'avcp'`, in `Voice/StereoHFPHardware.swift`). `StereoHFPController` decides (tested in `stereo-hfp-harness.swift` against a fake headset); `StereoHFPCoordinator` runs it on its own queue; VoiceManager's capture hooks (`.recording`) and `PreRollAudioService` (`.warmCapture`) are its holders. Rules a change must keep:
+- **btfo=1 before the mic opens**, and the mic only once `'avcp'` reads `'tsco'`: once a capture has the link in call mode, btfo=1 is ignored.
+- **btfo=0 only once the mic's IO has stopped** (it's ignored before), and never cancelled; a btfo=0 that didn't land is retried while another app holds the mic.
+- btfo=1 while output plays lands in 24 kHz, not 48. Relay sends it anyway at a dictation (no waiting for a pause); warm capture cycles once at a pause. A recording is never cycled.
+- A recording releases after a 10 s linger (dictations in a row reuse it); warm capture, sleep, the setting off, a device change and quit release at once. Quit closes every capture first (`AudioCaptureSourceFactory.stopAllForTermination`). The engaged headset's UID is kept (`stereoHFPEngagedOutputUID`) so a launch after a crash puts it back.
+- No CoreAudio call on the main thread. `RelayTests/stereo-hfp-live-check.swift` switches real AirPods: only with their owner's say-so.
+
 ## Concurrency
 - All UI/state types are `@MainActor`
 - `SpeechEngine` protocol is `Sendable`, implementations are `@unchecked Sendable`
@@ -73,6 +81,7 @@ Ported from Voiced (MIT, Eric Zakariasson). `FocusedTextLookup` asks the app bei
 - `selectedSpeechEngine` — native/whisperKit/parakeet/speechAnalyzer/cohereMetal/cohere (`cohere` is Core ML, its id from before Metal)
 - `customKeyboardShortcut` — JSON-encoded `KeyboardShortcutModel` (chord, `isDoubleTap`, or `isLoneModifier` with the modifier's own key code)
 - `recordingOverlayPosition` — nextToText (default) / underMenuBarIcon
+- `keepAirPodsInStereo` — hold eligible AirPods in Stereo HFP while recording (default: true; the row shows only for such an input)
 
 ## Tests
 - `Scripts/run-harnesses.sh` runs every standalone harness in `RelayTests/*-harness.swift` (each names the sources it needs in its header); pass harness paths to run a subset

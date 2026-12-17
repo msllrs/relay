@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreAudio
 import Foundation
+import Synchronization
 
 /// Delivers standardized microphone audio to a speech engine: 16 kHz mono
 /// Float32 buffers plus an RMS level per buffer for the waveform.
@@ -25,11 +26,30 @@ protocol AudioCaptureSource: AnyObject, Sendable {
 
 enum AudioCaptureSourceFactory {
     static func make() -> any AudioCaptureSource {
-        if UserDefaults.standard.bool(forKey: "useLegacyAudioCapture") {
-            return AVAudioEngineCaptureSource()
+        let source: any AudioCaptureSource = if UserDefaults.standard.bool(forKey: "useLegacyAudioCapture") {
+            AVAudioEngineCaptureSource()
+        } else {
+            AUHALCaptureSource()
         }
-        return AUHALCaptureSource()
+        live.withLock { sources in
+            sources.removeAll { $0.source == nil }
+            sources.append(WeakSource(source: source))
+        }
+        return source
     }
+
+    /// Quit: close every capture still open (a dictation mid-recording), so its mic IO is off
+    /// before AirPods are put back from Stereo HFP: the switch back is ignored while it runs.
+    static func stopAllForTermination() {
+        let sources = live.withLock { $0.compactMap(\.source) }
+        sources.forEach { $0.stop() }
+    }
+
+    private struct WeakSource {
+        weak var source: (any AudioCaptureSource)?
+    }
+
+    private static let live = Mutex<[WeakSource]>([])
 }
 
 /// Converts arbitrary-format PCM buffers to 16 kHz mono Float32, rebuilding

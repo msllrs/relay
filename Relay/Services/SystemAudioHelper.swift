@@ -137,6 +137,9 @@ enum SystemAudioHelper {
     @discardableResult
     static func setOutputVolume(_ volume: Float) -> Bool {
         guard let deviceID = defaultOutputDevice() else { return false }
+        // Relay's own level (ducking), so AirPods settling into Stereo HFP keep it rather than
+        // having it undone as bluetoothd's cached call volume.
+        StereoHFPCoordinator.shared.volumeIntent.relayWillSet(volume, on: deviceID)
         var vol = volume
         let size = UInt32(MemoryLayout<Float32>.size)
         var address = AudioObjectPropertyAddress(

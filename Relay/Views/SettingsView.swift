@@ -142,6 +142,13 @@ private struct AudioSettings: View {
                     Text(device.name).tag(device.id)
                 }
             }
+            // Only for an input that can do it (AirPods Pro 2 and later, AirPods 4): elsewhere
+            // there's nothing to switch.
+            if appState.stereoHFPHeadsetName != nil {
+                Toggle(isOn: $appState.keepAirPodsInStereo) {
+                    SettingsLabel("Keep AirPods in stereo", info: "While Relay records from your AirPods, your audio stays in full stereo instead of dropping to muffled call mode, and goes back to normal shortly after. If something's already playing when you start, it's a lighter 24 kHz stereo. A squeeze on the stem mutes the mic while it's on.")
+                }
+            }
         }
         Section {
             Toggle(isOn: $appState.warmCapturePreRoll) {
