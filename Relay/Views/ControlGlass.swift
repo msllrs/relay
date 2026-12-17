@@ -2,8 +2,9 @@ import SwiftUI
 
 /// The surface of the panel's controls (the record pill, Clear Stack, Copy Prompt): Lilt's
 /// header-control glass (Lilt/Views/Components/GlassSurface.swift, `HeaderControlSurface` in its
-/// default `.clear` mode), values from `PanelStyle.ControlGlass`. In light mode the glass takes a
-/// faint shade, so over the panel's light glass it doesn't blow out to white (see `lightShade`).
+/// default `.clear` mode), values from `PanelStyle.ControlGlass`. The glass takes a shade: in light
+/// mode so over the panel's light glass it doesn't blow out to white, in dark so it doesn't lift so
+/// far above the panel that what's on it loses its contrast (see `lightShade`).
 ///
 /// The glass is drawn behind the control's label, not around it: SwiftUI draws the content of a
 /// glass effect vibrant, blended with the glass, which turned the record pill's stop button grey.
@@ -44,10 +45,10 @@ struct ControlGlass<S: InsettableShape>: ViewModifier {
         typealias Token = PanelStyle.ControlGlass
         // Neutral for the scheme: what the glass tint and the backing calm the glass with.
         let neutral: Color = colorScheme == .dark ? .black : .white
-        // At rest: the scheme's shade (light mode), else Lilt's neutral tint.
+        // At rest: the scheme's shade, else Lilt's neutral tint.
         let shade = Token.shade(for: colorScheme)
         let resting: Color? = shade > 0 ? .black.opacity(shade) : (Token.neutralTint > 0 ? neutral.opacity(Token.neutralTint) : nil)
-        let tint = tint.map { $0.opacity(Token.tintOpacity) } ?? resting
+        let tint = tint.map { Self.glassTint($0, shade: Token.tintShade(for: colorScheme)) } ?? resting
         let base: Glass = Token.clearBase ? .clear : .regular
         return content
             // The glass is a layer of its own behind the label, not wrapped around it (see the
@@ -62,6 +63,15 @@ struct ControlGlass<S: InsettableShape>: ViewModifier {
             // Glass pixels are transparent to the window server; keep the control clickable.
             .background { shape.fill(Color.black.opacity(PanelStyle.hitTestFillOpacity)) }
             .contentShape(shape)
+    }
+
+    /// A state colour as the glass takes it: at `tintOpacity`, laid over black at `shade`, as one
+    /// colour (the glass takes a single tint).
+    private static func glassTint(_ color: Color, shade: Double) -> Color {
+        let opacity = PanelStyle.ControlGlass.tintOpacity
+        guard shade > 0 else { return color.opacity(opacity) }
+        let alpha = opacity + shade * (1 - opacity)
+        return color.mix(with: .black, by: 1 - opacity / alpha).opacity(alpha)
     }
 
     private func flat(_ content: Content) -> some View {

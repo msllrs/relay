@@ -78,12 +78,20 @@ enum PanelStyle {
         /// own glass, which in light mode is near white, and clear glass over that lifts to full
         /// white: an opaque slab, its lit rim (white too) lost against it. The shade keeps the
         /// glass under white, so it reads as it does in dark mode: a step apart from the panel,
-        /// the system's bevel catching light along its top. Dark mode needs none; there the
-        /// glass lifts off a dark panel without clipping.
+        /// the system's bevel catching light along its top. In dark mode clear glass doesn't clip,
+        /// but it lifts well above a dark panel, far lighter than the flat fill the controls had:
+        /// the record pill's white stop button and bars, and the labels, lost their contrast
+        /// against it. The dark shade takes the glass just under the flat fill's lightness, where
+        /// they stand out as they did on it (record-pill-contrast-harness.swift) and the glass
+        /// still stands apart from the panel; much more and it turns smoky, its bevel dimmed.
         static let lightShade: Double = 0.1
-        static let darkShade: Double = 0
+        static let darkShade: Double = 0.25
 
         static func shade(for scheme: ColorScheme) -> Double { scheme == .dark ? darkShade : lightShade }
+        /// The shade under a state colour (a chip's, Copied!'s), by appearance: the dark shade, for
+        /// the same contrast; none in light mode, where tinted glass doesn't blow out and a shade
+        /// would only dull the coloured label on it.
+        static func tintShade(for scheme: ColorScheme) -> Double { scheme == .dark ? darkShade : 0 }
         /// A neutral fill behind the glass (Lilt's `backing`: none).
         static let backing: Double = 0
         /// Lilt's lit hairline over the system's own edge: off, at this strength when on.
