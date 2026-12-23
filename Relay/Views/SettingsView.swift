@@ -431,11 +431,6 @@ private struct AboutSettings: View {
                 SettingsExternalLink("GitHub", url: github)
             }
         }
-        Section {
-            LabeledContent("Quit Relay") {
-                Button("Quit") { NSApplication.shared.terminate(nil) }
-            }
-        }
     }
 }
 
